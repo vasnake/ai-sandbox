@@ -343,3 +343,502 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation as a Q/A Markdown file.
+
+## 2026-12-01 gyml all_langs
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the task notes and branch tip so the recap reflects the current state.
+
+• We’re on **MLDE-665**. The `primary_lang` switch is committed for both models, and the branch is clean and in sync with origin.
+
+- **GYML GNN** now uses `indexed_primary_lang` for its six-dimensional language embedding. [MLDE-665-I01](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:76)
+- **GYML-online** now uses `primary_lang` in training and inference. The Python adapter maps the existing HTTP `features.language` field to it. All 59 focused ML tests and 5 local HTTP tests passed. [MLDE-665-I02](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:156)
+
+**Next is `all_langs`.** Both prepared datasets already expose it as a list of language codes. We still need to decide how each model will encode the list and use it in training and inference. Expanding GYML-online’s 24-code primary-language vocabulary was deferred, along with upstream data collection, Java changes, orchestration, and rollout. [Task scope](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:3) · [Vocabulary decision](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:180)
+
+
+Q:
+
+› OK, got it. Well, yes, we need to discuss possible solutions for 'all_langs' ML feature and make some design choices. Lets start with a little data stats, I have a couple snippets I want to show you
+
+
+A:
+
+• Go ahead and share the snippets. I’ll compare them with the Parquet stats we already collected and record any new findings before we discuss encoding options.
+
+
+Q:
+
+› First: how many accounts have how many languages: '''with lang_acc as (
+  select count(language_id) as lang_count, account_id
+  from account_languages group by account_id
+)
+select lang_count, count(account_id) as acc_count
+from lang_acc group by lang_count order by lang_count;
+/*
+lang_count|acc_count|
+----------+---------+
+         1|  4870988|
+         2|   316724|
+         3|    61163|
+         4|      124|
+         6|        3|
+        11|        1|
+        12|        2|
+*/
+'''
+
+
+A:
+
+• I’ll add this as an upstream count and compare it with the prepared Parquet distribution.
+
+• Of the **5,249,005 accounts** in the query, **378,017 (7.20%)** have multiple languages. Of those, **99.97% have two or three**. Only 130 accounts have four or more, and the maximum is 12.
+
+That’s close to the prepared GYML GNN data, where **7.32% of rows with a nonempty `all_langs`** have multiple codes. For the feature design, singleton lists are the usual case, and lists longer than three are rare but do occur. [Full distribution](/workspace/data/.local/gyml-data-investigation.md:284) · [MLDE-665-F08](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:194)
+
+
+Q:
+
+› we have special file for data insights: '.local/gyml-data-investigation.md'
+
+
+A:
+
+• The full distribution is already in the data investigation file. I’ll remove the duplicated figures from the task notes and keep the reference there.
+
+• The full distribution and comparison are in [GYML-DATA-10](/workspace/data/.local/gyml-data-investigation.md:284). The MLDE-665 task notes link to that finding. I’ll use the same approach for the next snippets.
+
+
+Q:
+
+› And a language distribution: how manu accounts have one of the languages: '''
+with acc_lang as (
+    select language_id, count(account_id) as acc_count
+    from account_languages group by language_id
+)
+select language_id, code, description, acc_count
+from acc_lang inner join "language" on acc_lang.language_id = "language".id
+order by acc_count desc;
+/*
+language_id|code|description        |acc_count|
+-----------+----+-------------------+---------+
+         12|en  |English            |  1486548|
+         35|es  |Spanish            |  1071013|
+         31|ru  |Russian            |   941913|
+         30|pt  |Portuguese         |   710684|
+          1|ar  |Arabic             |   372638|
+         22|id  |Indonesian         |   236968|
+         15|fr  |French             |   180669|
+         42|vi  |Vietnamese         |   111358|
+         40|tr  |Turkish            |    73875|
+         44|th  |Thai               |    64507|
+         41|uk  |Ukrainian          |    61668|
+         27|ko  |Korean             |    30649|
+         87|fa  |Persian            |    29882|
+         17|de  |German             |    27641|
+         20|hi  |Hindi              |    26869|
+        178|ro  |Romanian           |    22715|
+         25|it  |Italian            |    20110|
+        153|my  |Burmese            |    17715|
+          7|zh  |Chinese            |    16052|
+        126|km  |Khmer              |    14674|
+        151|ms  |Malay              |    14318|
+        215|uz  |Uzbek              |    12062|
+          3|az  |Azerbaijani        |    11367|
+         29|pl  |Polish             |     9979|
+         26|ja  |Japanese           |     7704|
+        124|kk  |Kazakh             |     6848|
+         63|bn  |Bengali            |     6639|
+         11|nl  |Dutch              |     6311|
+         21|hu  |Hungarian          |     5625|
+        214|ur  |Urdu               |     4972|
+          6|bg  |Bulgarian          |     4861|
+          9|cs  |Czech              |     4860|
+         97|gu  |Gujarati           |     4731|
+          5|bs  |Bosnian            |     3876|
+         32|sr  |Serbian            |     3820|
+         19|he  |Hebrew             |     3408|
+          2|hy  |Armenian           |     3245|
+         16|ka  |Georgian           |     3216|
+          4|be  |Belarusian         |     3144|
+          8|hr  |Croatian           |     2981|
+        150|mr  |Marathi            |     2804|
+         18|el  |Greek              |     2793|
+        149|mn  |Mongolian          |     2608|
+         33|sk  |Slovak             |     2433|
+         67|ca  |Catalan            |     2080|
+         39|sv  |Swedish            |     1835|
+        191|sq  |Albanian           |     1803|
+         10|da  |Danish             |     1686|
+        140|lo  |Lao                |     1620|
+        141|lt  |Lithuanian         |     1501|
+         13|et  |Estonian           |     1462|
+        157|ne  |Nepali             |     1313|
+         14|fi  |Finnish            |     1284|
+        170|pa  |Panjabi            |     1041|
+        198|ta  |Tamil              |      978|
+        143|lv  |Latvian            |      975|
+        134|ky  |Kyrgyz             |      764|
+         37|sw  |Swahili            |      741|
+        203|tk  |Turkmen            |      740|
+         48|af  |Afrikaans          |      709|
+        147|mk  |Macedonian         |      632|
+        155|nb  |Norwegian Bokmål   |      620|
+        204|tl  |Tagalog            |      599|
+         53|as  |Assamese           |      548|
+         34|sl  |Slovene            |      531|
+        148|ml  |Malayalam          |      529|
+         50|am  |Amharic            |      513|
+        200|tg  |Tajik              |      481|
+         86|eu  |Basque             |      428|
+        199|te  |Telugu             |      411|
+        186|si  |Sinhala            |      348|
+         96|gl  |Galician           |      334|
+         99|ha  |Hausa              |      331|
+        130|ks  |Kashmiri           |      307|
+        226|zu  |Zulu               |      268|
+        127|kn  |Kannada            |      258|
+        173|ps  |Pashto             |      253|
+         23|ga  |Irish              |      248|
+         49|ak  |Akan               |      225|
+        168|or  |Oriya              |      212|
+         36|su  |Sundanese          |      189|
+        190|so  |Somali             |      178|
+         24|is  |Icelandic          |      167|
+         83|eo  |Esperanto          |      151|
+        223|yo  |Yoruba             |      126|
+        119|jv  |Javanese           |      120|
+         28|no  |Norwegian          |      119|
+        135|la  |Latin              |      110|
+        167|om  |Oromo              |      106|
+         60|bh  |Bihari             |       98|
+        212|ug  |Uyghur             |       86|
+        209|tt  |Tatar              |       80|
+         70|co  |Corsican           |       78|
+        183|sd  |Sindhi             |       76|
+        221|xh  |Xhosa              |       75|
+         68|ce  |Chechen            |       74|
+        220|wo  |Wolof              |       71|
+         62|bm  |Bambara            |       69|
+        202|ti  |Tigrinya           |       67|
+        131|ku  |Kurdish            |       67|
+        104|ht  |Haitian            |       56|
+         38|ss  |Swati              |       54|
+         57|ba  |Bashkir            |       53|
+         45|aa  |Afar               |       53|
+        176|rm  |Romansh            |       53|
+         64|bo  |Tibetan            |       51|
+        169|os  |Ossetian           |       41|
+        111|ig  |Igbo               |       40|
+         98|gv  |Manx               |       40|
+         43|za  |Zhuang             |       39|
+         79|dz  |Dzongkha           |       38|
+         80|ee  |Ewe                |       37|
+        219|wa  |Walloon            |       36|
+        114|io  |Ido                |       36|
+        189|sn  |Shona              |       36|
+         61|bi  |Bislama            |       35|
+         71|cr  |Cree               |       35|
+         75|cy  |Welsh              |       34|
+        222|yi  |Yiddish            |       34|
+         51|an  |Aragonese          |       32|
+         88|ff  |Fula               |       31|
+         74|cv  |Chuvash            |       31|
+        194|st  |Southern Sotho     |       30|
+         46|ab  |Abkhaz             |       30|
+        152|mt  |Maltese            |       30|
+         78|dv  |Divehi             |       30|
+        184|se  |Northern Sami      |       29|
+        137|lg  |Ganda              |       28|
+         47|ae  |Avestan            |       28|
+         69|ch  |Chamorro           |       27|
+        205|tn  |Tswana             |       27|
+         65|br  |Breton             |       26|
+        112|ii  |Nuosu              |       25|
+        146|mi  |Māori              |       25|
+        160|nn  |Norwegian Nynorsk  |       25|
+        144|mg  |Malagasy           |       24|
+         91|fo  |Faroese            |       24|
+        139|ln  |Lingala            |       24|
+         54|av  |Avaric             |       24|
+        210|tw  |Twi                |       24|
+        218|vo  |Volapük            |       24|
+        108|ia  |Interlingua        |       23|
+        163|nv  |Navajo             |       23|
+        121|kg  |Kongo              |       23|
+         55|ay  |Aymara             |       22|
+        129|kr  |Kanuri             |       22|
+        136|lb  |Luxembourgish      |       21|
+        175|qu  |Quechua            |       21|
+        181|sa  |Sanskrit           |       20|
+        122|ki  |Kikuyu             |       20|
+        211|ty  |Tahitian           |       20|
+        216|ve  |Venda              |       20|
+        166|oj  |Ojibwe             |       18|
+        117|iu  |Inuktitut          |       18|
+        107|hz  |Herero             |       18|
+         95|gd  |Scottish Gaelic    |       17|
+         93|fy  |Western Frisian    |       17|
+         73|cu  |Old Church Slavonic|       17|
+        180|rw  |Kinyarwanda        |       17|
+        206|to  |Tonga              |       16|
+        110|ie  |Interlingue        |       14|
+         90|fj  |Fijian             |       14|
+        145|mh  |Marshallese        |       13|
+        158|ng  |Ndonga             |       13|
+        185|sg  |Sango              |       12|
+        154|na  |Nauru              |       12|
+        132|kv  |Komi               |       11|
+        208|ts  |Tsonga             |       11|
+        156|nd  |Northern Ndebele   |       11|
+        102|ho  |Hiri Motu          |       11|
+        182|sc  |Sardinian          |       10|
+        125|kl  |Kalaallisut        |       10|
+        142|lu  |Luba-Katanga       |        9|
+        177|rn  |Kirundi            |        9|
+        133|kw  |Cornish            |        9|
+        164|ny  |Chichewa           |        8|
+        138|li  |Limburgish         |        7|
+        113|ik  |Inupiaq            |        7|
+        162|nr  |Southern Ndebele   |        7|
+        123|kj  |Kwanyama           |        7|
+        171|pi  |Pāli               |        5|
+        165|oc  |Occitan            |        5|
+*/
+'''
+
+
+A:
+
+• I’ll summarize the distribution in the data investigation file, using language memberships as the denominator because an account can appear under several codes.
+
+• The query returned **182 language codes** across **5,685,455 account–language memberships**. The top 10 codes account for **92.34%** of memberships, and the top 20 account for **97.06%**. At the other end, 128 codes with fewer than 1,000 memberships each account for just **0.30%** combined.
+
+This shows how much of the language data a smaller vocabulary could retain. To know how many users would lose **all** their `all_langs` values, we’d need to check each user’s list, since one account can contribute to several language counts.
+
+Recorded in [GYML-DATA-11](/workspace/data/.local/gyml-data-investigation.md:310).
+
+
+Q:
+
+› So, as I understand this, we have a few options of how to encode 'all_langs' information. One is multi-hot encoding that give as for each user a vector of binary values (for each language - yes/no signal); other is Embedding Bag / Sum or Mean Pooling; yet another is Sequence / Set Encoders; finally we could use language as a graph node. Am I missing other possibilities?
+
+
+A:
+
+• I’ll add the options to the task notes and check how each fits the current model inputs.
+
+• You’ve covered the main options. A few others are worth considering:
+
+- **Encode the entire set as one category.** `["en", "es"]` gets its own ID. This can capture common combinations, but it shares little information with `["en", "fr"]`, and unseen combinations need a fallback.
+- **Use feature hashing.** Hash each code into a fixed-width multi-hot vector or embedding table. That avoids maintaining a vocabulary, at the cost of collisions. With only 182 observed codes, I’d start with explicit IDs.
+- **Add explicit overlap features.** If the scoring stage can see both users’ lists, it can compute features such as “share any language” or “how many languages overlap.” That gives the scorer a direct compatibility signal alongside the user embeddings.
+- **Add list size as a companion feature.** `len(all_langs)` or `has_multiple_languages` can preserve information that mean pooling otherwise leaves implicit. Weighted pooling can also give the primary language more influence.
+
+One useful equivalence: a **multi-hot vector followed by a bias-free linear projection** is mathematically the same as summing learned language embeddings. An embedding bag computes that sum directly from the short list of IDs.
+
+Given the data, I’d start by comparing the **primary-only baseline** with **primary plus pooled `all_langs` embeddings**. Most lists contain one code, and Spark’s alphabetical order carries no preference signal, so a sequence encoder adds complexity without a meaningful order to exploit. The first design choice is whether the pooled list should include the primary code too. In the GNN data, it already appears in every nonempty list where a primary code is present. For GYML-online, we’ll also need to agree on a serving source for the full list, since the current HTTP request supplies one language. [Design options](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:204)
+
+
+Q:
+
+› Interesting. What about another idea: what if we take, say four most frequent languages (en, es, ru, pt) and for each we create a binary feature, like 'has_en' or 'is_en', etc.?
+
+
+A:
+
+• I’ll check how much of the downloaded `all_langs` data those four flags would capture, including what they add beyond `primary_lang`.
+
+• Yes. Four flags are a simple, interpretable baseline. I’d use `has_en`, `has_es`, `has_ru`, and `has_pt` because they describe membership in `all_langs`. For `primary_lang="ru"` and `all_langs=["en", "ru"]`, both `has_en` and `has_ru` would be `1`.
+
+On the downloaded GYML GNN data:
+
+- **76.28%** of user rows would have at least one flag set.
+- **4.69%** have a known primary language and at least one flag for a different language.
+- Another **3.67%** have no primary language but would still get at least one flag.
+
+The main trade-off is that **1.13 million users with nonempty lists** would get four zeros because none of their languages are in the top four. A fifth flag, `has_other_lang`, would distinguish those users from users with empty lists. I’d compare the flags against the primary-only baseline before trying a more complex encoder. [Full coverage breakdown](/workspace/data/.local/gyml-data-investigation.md:344)
+
+
+Q:
+
+› 'has_other_lang' is good, we definetely should use it if we go this way
+
+
+A:
+
+• I’ll record `has_other_lang` as required if we choose the membership-flag design.
+
+• Recorded in [MLDE-665-D04](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:241). If we choose the flag design, `has_other_lang` is required. It’s `1` whenever the list contains a code outside `en`, `es`, `ru`, and `pt`, even if a named flag is also set. An empty list gives five zeros.
+
+
+Q:
+
+› Can you enumerate all encoding methods we mentioned, along with short descriptions of how they work, with illustrative examples perhaps? After enumerating, we need pros and cons based on our data stats. And finish with useful recommendations? Recorded in our notes, naturally
+
+
+A:
+
+• I’ll turn the options we’ve discussed into a comparison in the task notes. I’ll also check how often full language sets repeat, since that affects the case for encoding each set as one category.
+
+• I recorded all ten options with examples and data-backed trade-offs in [MLDE-665-P01](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:204).
+
+| Method | Example for `["en", "ru", "tr"]` | Main trade-off |
+|---|---|---|
+| Full multi-hot | Set the bits for `en`, `ru`, and `tr` | Preserves every known code. Sparse storage suits the short lists. |
+| Four flags plus `has_other_lang` | Set `has_en`, `has_ru`, and `has_other_lang` | Five simple inputs. The other flag preserves the presence of `tr` but loses its identity. |
+| Embedding bag | Sum or average the three language embeddings | Compact and order-independent. Mean pooling leaves list size implicit. |
+| Exact-set category | Learn one ID for `{en, ru, tr}` | Captures common combinations, but 51.82% of distinct multilingual combinations occur only once. |
+| Feature hashing | Map each code to a fixed bin | Bounds the width, with collisions. Explicit IDs are manageable for 182 observed codes. |
+| Set encoder | Let the three languages interact before pooling | Can learn richer combinations. Most lists are singletons. |
+| Sequence encoder | Read `en → ru → tr` | The current alphabetical order carries no preference signal. |
+| Language graph nodes | Connect the user to three language nodes | Adds a message-passing path and changes graph sampling. |
+| Pairwise overlap | Against `["ru", "es"]`, the shared count is `1` | Direct compatibility signal that requires both lists at scoring time. |
+| Count or multilingual flag | `language_count=3`, `has_multiple_languages=1` | Useful alongside another encoding. It carries no language identity. |
+
+**I’d start with `primary_lang` alone versus `primary_lang` plus the five flags.** Look at multilingual users, users missing `primary_lang`, and users with codes outside the four named flags. If the flags help and we want more language detail, try mean pooling with an explicit vocabulary. The top 20 codes retain every code in **96.88% of nonempty GNN lists**, which makes that shortlist worth comparing with the full vocabulary. [Experiment recommendations](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:232) · [Coverage stats](/workspace/data/.local/gyml-data-investigation.md:363)
+
+For GYML-online, we still need the full list at inference time. The current HTTP request only supplies the primary language.
+
+
+Q:
+
+› OK, great! I think we will start as you recommend: with five flags. About gyml-online inference: we have to change gyml-online service contract by adding request field 'all_langs' (or it is 'allLangs' coming from java side?); it should be optional and have empty list by default.
+
+
+A:
+
+• I’ll check the Java client’s JSON naming and record the five-flag design and request contract.
+
+• Agreed. Both models will start with `has_en`, `has_es`, `has_ru`, `has_pt`, and `has_other_lang`, alongside `primary_lang`. [MLDE-665-D05](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:274)
+
+For GYML-online, use **`features.all_langs`** in JSON. It’s an optional array of language codes. If omitted, it defaults to `[]` and all five flags are zero. The Java DTO has no such field today. When it’s added, the Java name can be `allLangs` with `@JsonProperty("all_langs")`, following the DTO’s existing convention. [MLDE-665-D06](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:280)
+
+
+Q:
+
+› We will not be touching 'back' code in current task, it is out of scope. But we should add a note about deploy requirements, sure.
+
+
+A:
+
+• I’ll add the GYML-online deployment requirements to the notes and keep the Java producer change out of scope.
+
+• Recorded in [MLDE-665-D07](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:292). The new GYML-online service needs matching model weights and inference ZIP. Existing Java callers can keep sending requests without `all_langs`, which yields five zero flags. Using the feature in production requires a follow-up `back` change to send the list. That change and the rollout are outside MLDE-665.
+
+
+Q:
+
+› Yes, wonderful! OK, what design questions are still open in this task?
+
+
+A:
+
+• I’ll check the remaining design choices against the GNN and GYML-online data paths.
+
+• Three design choices are still open:
+
+1. **Where GYML GNN computes the flags.** I’d derive them from `all_langs` when assembling model inputs in the Pandas training path and the Spark regular-inference path. Both can use the same flag definitions and test cases. This lets us reuse the prepared Parquet. We should verify that the fitted Spark transform for the new index retains `all_langs` during regular inference. [Training loader](/workspace/data/ml/data/dataset.py:595) · [Spark inference projection](/workspace/data/ml/inference/pyspark_job/data.py:171)
+2. **How GYML-online consumes the flags.** We can feed five raw `0`/`1` values or give each flag a small embedding. I’d follow the model’s existing two-category embedding pattern for binary features and share one encoder between training and inference. [Current binary embeddings](/workspace/data/ml/gyml/online/model.py:16)
+3. **What to accept at the HTTP boundary.** Omission already means `[]`. I’d accept arrays of strings, reject explicit `null`, and match codes exactly. Order and duplicates have no effect, and any code outside the four named languages sets `has_other_lang`.
+
+I’d keep the primary-only comparison as a separate model run. The open choices and proposed defaults are recorded in [MLDE-665-P03](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:305).
+
+
+Q:
+
+› Where GYML GNN computes the flags: I think 'transforms' spark step looks appropriate for creating flag columns from list column. With other choices I agree. If you think that using 'transforms' spark job have significant downsides, tell me
+
+
+A:
+
+• I’ll check how the Spark transform is saved and reused so we can see what this choice means for the existing Parquet and inference.
+
+• The Spark `transforms` job is a good fit. It gives training and regular inference the same five numeric columns and keeps the encoding in one place.
+
+The main downside is that the current transformed Parquet needs to be regenerated. I’d add the flags **after `PipelineModel.transform()` and before writing user nodes**. That lets us reuse a fitted pipeline that already preserves `all_langs`. Putting the flag expressions inside the fitted `SQLTransformer` would require replacing that artifact. Existing language indexers should stay fitted for their respective models so category IDs remain stable. [Spark transform flow](/workspace/data/ml/data/pyspark_job/transforms.py:114) · [Pipeline save and reuse](/workspace/data/ml/data/pyspark_job/transforms.py:143)
+
+I recorded the Spark choice and the agreed GYML-online embedding and validation rules. [MLDE-665-D08 and D09](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:330)
+
+
+Q:
+
+› We definetely should not pay any attention to already computed dataset in the sense that data-collect stage is just a stage in the pipeline and we will be executing it for new model in any case.
+
+
+A:
+
+• I’ll update the design to assume a fresh `data_collect` run for the new model.
+
+• Agreed. Since the new model gets a fresh `data_collect` run, I’d put the five flags directly in the existing user-node `SQLTransformer`. That run produces fresh training Parquet and saves the Spark pipeline for the new index. Regular inference then loads that pipeline and applies the same flag expressions. [MLDE-665-D08](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:330)
+
+
+Q:
+
+› Great! So, we are ready to implement our design?
+
+
+A:
+
+• Yes. The design is ready to implement.
+
+- **GYML GNN:** Compute the five flags in the user-node Spark `SQLTransformer` and select them as numerical features in the graph config. A fresh `data_collect` run will produce the training Parquet and save the transform used by regular inference. [MLDE-665-D08](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:330)
+- **GYML-online:** Share one flag encoder between training and inference, and use the model’s existing binary embedding pattern. The Python service will accept optional `features.all_langs`, defaulting to `[]` when omitted. [MLDE-665-D06](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:280) · [MLDE-665-D09](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:347)
+
+We can verify both paths with the same cases: an empty list, named languages, an unlisted language, and a mix of named and unlisted languages. Java changes and rollout remain deferred.
+
+
+Q:
+
+› Perfect, lets do this
+
+
+A:
+
+• I’ll add the five flags to the GNN Spark transform and GYML-online model paths, then test that both encode the same language lists consistently.
+
+• The Spark transform and Python encoder now share the same flag definitions. I’ll run the Spark pipeline save-and-reload test and the HTTP tests with a fresh local inference ZIP.
+
+• Implemented the five `all_langs` flags in both models.
+
+- **GYML GNN** computes `has_en`, `has_es`, `has_ru`, `has_pt`, and `has_other_lang` in the Spark user-node transform and reads them as numeric features. [Spark transform](/workspace/data/ml/data/pyspark_job/transforms.py:265) · [Graph config](/workspace/data/ml/configs/graph/graph.yaml:228)
+- **GYML-online** uses the same flag definitions in training and inference, with a binary embedding per flag. The HTTP API accepts optional `features.all_langs`. Omission gives five zeros, and explicit `null` returns HTTP 422. [Shared encoder](/workspace/data/ml/gyml/language_flags.py:17) · [HTTP request model](/workspace/data/gyml_online/app/service/main.py:109)
+
+All **73 focused ML tests** and **7 local HTTP tests** passed, including Spark pipeline reload and ZIP execution. The production pipeline remains unverified. [Implementation notes](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:356)
+
+
+Q:
+
+› Great, thanks! A'll let you know how review went
+
+
+A:
+
+• Sounds good. I’ll wait for your review.
+
+
+Q:
+
+› Great job, approved and commited, thanks!
+
+
+A:
+
+• Thanks! That completes the `all_langs` implementation for both models. The remaining work is production validation and the deferred `back` integration.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a Q/A Markdown file.
