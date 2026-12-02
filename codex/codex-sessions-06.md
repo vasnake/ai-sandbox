@@ -842,3 +842,1068 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation as a Q/A Markdown file.
+
+## 2026-12-02 gyml all_langs
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the branch and task notes for the latest status.
+
+• **MLDE-665 is implemented and committed.** The branch is clean and in sync with origin. Both GYML GNN and GYML-online now use `primary_lang` and the five `all_langs` flags. The GYML-online HTTP field is optional and defaults to `[]`. All **73 focused ML tests** and **7 local HTTP tests** passed. [Implementation notes](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:356)
+
+The next pipeline step is a fresh `data_collect` run for the new GNN model, followed by training and inference validation. Production rollout and the `back` change that sends `all_langs` remain deferred. Until that caller change ships, existing GYML-online requests get five zero flags. [Deployment requirements](/workspace/data/.local/MLDE-665-all_langs-mlfeature.md:292)
+
+
+Q:
+
+› OK, got it. I have a question: is it enough to just add 'has_en',...,'has_other_lang' names to graph.yaml? No code change needed for gyml model?
+
+
+A:
+
+• I’ll trace those columns from the graph config into the GNN to confirm how the model handles the extra inputs.
+
+• Yes. For **GYML GNN**, adding the five names under `nodes.user.numerical` in `graph.yaml` is enough on the model side. The loader reads those columns in config order, and the GNN concatenates the five `0`/`1` values with the existing user features. The first graph convolution infers its input width, so there’s no hard-coded dimension to update in `gnn.py` and no embedding entry to add in `gnn.yaml`. [Graph config](/workspace/data/ml/configs/graph/graph.yaml:217) · [Data loader](/workspace/data/ml/data/dataset.py:598) · [GNN layer](/workspace/data/ml/models/gnn.py:72)
+
+The Spark `transforms` change is what creates those columns. A fresh `data_collect` run supplies them, and the new model must be trained with the wider input. Regular inference reads the graph config exported with that model, which keeps the feature order consistent. [Spark transform](/workspace/data/ml/data/pyspark_job/transforms.py:265) · [Inference config](/workspace/data/ml/inference/pyspark_job/config.py:314)
+
+
+Q:
+
+› Great, thanks! Now we have to prepare our merge-request. Lets check (and update if necessary) component versions; update changelog files.
+
+
+A:
+
+• I’ll compare the branch with `develop` and check each changed component’s versioning and changelog conventions.
+
+• ML is already at `3.3.0`, and both DAGs point to `v3.3.0-dev`. The online DAG requests a `1.0.0` service tag, but the service manifest still says `0.2.0` and pins the older inference ZIP. I’ll align the manifest and add the changelog entries.
+
+• ML was already at **3.3.0**. I updated the GYML-online service and image versions to **1.0.0** and pinned its inference ZIP to **`v3.3.0-dev`**, matching both training DAGs. Airflow has no separate component version. [Service versions](/workspace/data/gyml_online/versions.yaml)
+
+Added MLDE-665 entries to the [root changelog](/workspace/data/CHANGELOG.md:8), [ML changelog](/workspace/data/ml/CHANGELOG.md:1), and [GYML-online changelog](/workspace/data/gyml_online/CHANGELOG.md:1).
+
+Version checks and all 10 service artifact tests passed. The trigger tag `gyml-online-1.0.0-dev` is absent locally. Publishing the tag and artifacts is part of rollout.
+
+
+Q:
+
+› Perfect! Now create merge-request description, please
+
+
+A:
+
+• I’ll use the GitLab MR description skill and check what the branch changes relative to `develop`, including the version and changelog edits we just prepared.
+
+• The Airflow checks found one deployment prerequisite worth calling out in the MR: the new GNN index is missing from the metadata that production online deployment validates.
+
+• **Краткое описание**
+
+```markdown
+В MLDE-665 модели GYML GNN и GYML-online переведены на `primary_lang` и используют пять признаков из `all_langs`. В API GYML-online добавлено необязательное поле `features.all_langs`; при его отсутствии все пять признаков равны нулю. DAG обучения настроены на новый индекс `MLDE-479-nbclean-all_langs` и ML-пакет `v3.3.0-dev`. Перед запуском GYML-online с `deploy_env=prod` нужно зарегистрировать новый индекс в `GYML_GNN_USER_INDEX_META` с нужным сплитом.
+```
+
+**Оптимальное описание**
+
+```markdown
+## MLDE-665 · Языковые признаки GYML
+
+Обе модели используют основной язык пользователя и пять признаков принадлежности к списку `all_langs`: `has_en`, `has_es`, `has_ru`, `has_pt` и `has_other_lang`.
+
+- **GYML GNN** использует `indexed_primary_lang`. Spark-трансформация формирует пять числовых колонок, которые граф использует при обучении и инференсе.
+- **GYML-online** использует общий код вычисления флагов при обучении и инференсе. HTTP API сохраняет `features.language` и принимает необязательный массив `features.all_langs`. Если поле отсутствует, модель получает пять нулей.
+- **Airflow и версии.** DAG обучения настроены на индекс `MLDE-479-nbclean-all_langs` и ML-пакет `v3.3.0-dev`. Версия сервиса GYML-online — `1.0.0`.
+
+### Проверка и развёртывание
+
+Прошли 73 целевых ML-теста и 7 локальных HTTP-тестов с синтетической моделью и локальным ZIP. Из 25 проверок Airflow прошли 24. Проверка запуска с `deploy_env=prod` падает, пока новый индекс не внесён в `GYML_GNN_USER_INDEX_META`.
+
+Для развёртывания нужно опубликовать пакет и тег сервиса, заново выполнить `data_collect` и обучение, затем собрать сервис с новыми весами и метаданными. Передача списка языков из `back` вынесена в отдельную задачу.
+```
+
+**Полное описание**
+
+```markdown
+## MLDE-665 · Языковые признаки в моделях GYML
+
+Модели GYML GNN и GYML-online используют основной язык пользователя из `primary_lang` и учитывают дополнительные языки из `all_langs`.
+
+### Добавлено
+
+- Пять бинарных признаков `has_en`, `has_es`, `has_ru`, `has_pt` и `has_other_lang`. Последний равен `1`, если в списке есть хотя бы один код за пределами четырёх перечисленных языков.
+- В HTTP API GYML-online добавлен необязательный массив строк `features.all_langs`. По умолчанию используется `[]`, что даёт пять нулевых признаков. Явный `null` возвращает HTTP 422.
+- Добавлены проверки вычисления флагов, сохранения и повторной загрузки Spark-пайплайна, обучения и инференса из ZIP, а также обработки поля в HTTP-запросе.
+
+### Удалено
+
+- Из активных входов моделей выведены устаревшие признаки `indexed_language` в GYML GNN и `locale` в GYML-online. Исходные поля по-прежнему присутствуют в подготовленных датасетах.
+
+### Изменено
+
+- **GYML GNN.** `graph.yaml` выбирает `indexed_primary_lang` как категориальный признак. Пять флагов вычисляются в Spark `SQLTransformer` и поступают в граф как числовые признаки.
+- **GYML-online.** Обучение и инференс используют один код вычисления флагов. `ColdModel` выделяет отдельный эмбеддинг для каждого флага. Python-адаптер передаёт `features.language` в модель как `primary_lang`.
+- **Airflow и версии.** DAG `gyml_gnn_train` и `gyml_online_train` используют `MLDE-479-nbclean-all_langs` и пакет `v3.3.0-dev`. Для GYML-online заданы версия модели `261202`, версия сервиса и образа `1.0.0` и Git-тег `gyml-online-1.0.0-dev`. Обновлены changelog.
+
+### Проверка
+
+Прошли 73 целевых ML-теста и 7 локальных HTTP-тестов с новым ZIP и синтетическими весами. Из 25 проверок Airflow прошли 24. Проверка `deploy_env=prod` отклоняет новый индекс, пока его нет в `GYML_GNN_USER_INDEX_META`. Сквозной запуск в AWS ещё предстоит проверить.
+
+### Развёртывание
+
+1. Опубликовать ML-пакет `v3.3.0-dev` и Git-тег `gyml-online-1.0.0-dev` для проверки в `develop`.
+2. Выполнить новый `data_collect` и обучение. Сервис GYML-online собирается с совместимым ZIP и новыми `model_state.pth` и `metadata.yaml` из `s3://gameram-data/gyml/gyml-online/train/MLDE-479-nbclean-all_langs-261202/model/`.
+3. Перед запуском с `deploy_env=prod` зарегистрировать новый индекс в `GYML_GNN_USER_INDEX_META` с выбранным сплитом.
+4. Чтобы GYML-online получал ненулевые флаги в рабочих запросах, отдельно добавить передачу `features.all_langs` из `back`. Существующие клиенты могут по-прежнему опускать это поле.
+```
+
+
+Q:
+
+› Not ideal, but useful, thanks. Will it be useful for you if I give you the final version of the text?
+
+
+A:
+
+• Yes, please share it. I can compare it with my draft to see what you kept, cut, or clarified. That will help me match your preferred level of detail in future MR descriptions.
+
+
+Q:
+
+› There it is:
+```md
+
+## Краткое описание
+
+В MLDE-665 модели GYML GNN и GYML-online переведены на использование фичи `primary_lang` и используют пять языковых фич из поля `all_langs`.
+
+В API GYML-online добавлено необязательное поле `features.all_langs`; при его отсутствии все пять новых фич равны нулю.
+
+Два DAG обучения GYML настроены на новый индекс `MLDE-479-nbclean-all_langs` и ML-пакет `v3.3.0-dev`.
+
+## Оптимальное описание
+
+Обе GYML модели используют основной язык пользователя и пять признаков из списка `all_langs`: `has_en`, `has_es`, `has_ru`, `has_pt` и `has_other_lang`.
+
+- **GYML GNN** получает признаки из джобы `transforms`.
+- **GYML-online** использует общий код вычисления флагов при обучении и инференсе. HTTP API использует поле `features.language` в качестве `primary_lang` и необязательный массив `features.all_langs` для формирования пяти новых признаков.
+- **Airflow и версии.** DAG обучения настроены на индекс `MLDE-479-nbclean-all_langs` и ML-пакет `v3.3.0-dev`. Версия сервиса GYML-online заявлена как `1.0.0`.
+
+## Полное описание
+
+Модели GYML GNN и GYML-online используют основной язык пользователя из `primary_lang` и учитывают дополнительные языки из `all_langs`.
+
+### Добавлено
+
+- Пять бинарных признаков `has_en`, `has_es`, `has_ru`, `has_pt` и `has_other_lang`. Последний равен `1`, если в списке есть хотя бы один код за пределами четырёх перечисленных языков.
+- В HTTP API GYML-online добавлен необязательный массив строк `features.all_langs`. По умолчанию используется `[]`, что даёт пять нулевых признаков. Явный `null` возвращает HTTP 422.
+
+### Удалено
+
+- Из активных входов моделей выведены устаревшие признаки `indexed_language` в GYML GNN и `locale` в GYML-online. Исходные поля по-прежнему присутствуют в подготовленных датасетах.
+
+### Изменено
+
+- **GYML GNN.** `graph.yaml` выбирает `indexed_primary_lang` как категориальный признак. Пять языковых флагов вычисляются в Spark `SQLTransformer` и поступают в граф как числовые признаки.
+- **GYML-online.** Обучение и инференс используют один код вычисления языковых флагов. `ColdModel` выделяет отдельный эмбеддинг для каждого флага. Python-адаптер передаёт `features.language` в модель как `primary_lang`.
+- **Airflow и версии.** DAG `gyml_gnn_train` и `gyml_online_train` используют `MLDE-479-nbclean-all_langs` и пакет `v3.3.0-dev`. Для GYML-online заданы версия модели `261202`, версия сервиса и образа gyml-online: `1.0.0` и Git-тег: `gyml-online-1.0.0-dev`.
+
+### Развёртывание
+
+1. Опубликовать ML-пакет `v3.3.0-dev` и Git-тег `gyml-online-1.0.0-dev` для проверки в `develop`.
+2. Выполнить новый `data_collect` и обучение моделей.
+3. Перед деплоем сервиса gyml-online с `deploy_env=prod` зарегистрировать новый индекс в `GYML_GNN_USER_INDEX_META` с выбранным сплитом.
+5. Чтобы GYML-online получал ненулевые флаги в рабочих запросах, добавить в рекомендер (back) передачу `features.all_langs`.
+
+```
+
+A:
+
+• Yes, this helps. Your short and medium versions focus on what changes for the reader. The full version adds implementation detail and the concrete deployment steps. In particular, you kept the missing index registration as a production prerequisite and dropped the local test counts. That’s the distinction I missed in my draft. I’ll use this as the reference for future MR descriptions.
+
+
+Q:
+
+› Cool!
+
+
+A:
+
+• Thanks for sharing the final version.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a Q/A Markdown file.
+
+## 2026-12-02 gyml all_langs review
+
+Q:
+
+› Hi, in this session we need to perform a code review for gitlab merge-request (for current brunch against 'develop' btanch). MR description is as follows:
+
+```md
+## Краткое описание
+
+В MLDE-665 модели GYML GNN и GYML-online переведены на использование фичи `primary_lang` и используют пять языковых фич из поля `all_langs`.
+
+В API GYML-online добавлено необязательное поле `features.all_langs`; при его отсутствии все пять новых фич равны нулю.
+
+Два DAG обучения GYML настроены на новый индекс `MLDE-479-nbclean-all_langs` и ML-пакет `v3.3.0-dev`.
+
+## Оптимальное описание
+
+Обе GYML модели используют основной язык пользователя и пять признаков из списка `all_langs`: `has_en`, `has_es`, `has_ru`, `has_pt` и `has_other_lang`.
+
+- **GYML GNN** получает признаки из джобы `transforms`.
+- **GYML-online** использует общий код вычисления флагов при обучении и инференсе. HTTP API использует поле `features.language` в качестве `primary_lang` и необязательный массив `features.all_langs` для формирования пяти новых признаков.
+- **Airflow и версии.** DAG обучения настроены на индекс `MLDE-479-nbclean-all_langs` и ML-пакет `v3.3.0-dev`. Версия сервиса GYML-online заявлена как `1.0.0`.
+
+## Полное описание
+
+Модели GYML GNN и GYML-online используют основной язык пользователя из `primary_lang` и учитывают дополнительные языки из `all_langs`.
+
+### Добавлено
+
+- Пять бинарных признаков `has_en`, `has_es`, `has_ru`, `has_pt` и `has_other_lang`. Последний равен `1`, если в списке есть хотя бы один код за пределами четырёх перечисленных языков.
+- В HTTP API GYML-online добавлен необязательный массив строк `features.all_langs`. По умолчанию используется `[]`, что даёт пять нулевых признаков. Явный `null` возвращает HTTP 422.
+
+### Удалено
+
+- Из активных входов моделей выведены устаревшие признаки `indexed_language` в GYML GNN и `locale` в GYML-online. Исходные поля по-прежнему присутствуют в подготовленных датасетах.
+
+### Изменено
+
+- **GYML GNN.** `graph.yaml` выбирает `indexed_primary_lang` как категориальный признак. Пять языковых флагов вычисляются в Spark `SQLTransformer` и поступают в граф как числовые признаки.
+- **GYML-online.** Обучение и инференс используют один код вычисления языковых флагов. `ColdModel` выделяет отдельный эмбеддинг для каждого флага. Python-адаптер передаёт `features.language` в модель как `primary_lang`.
+- **Airflow и версии.** DAG `gyml_gnn_train` и `gyml_online_train` используют `MLDE-479-nbclean-all_langs` и пакет `v3.3.0-dev`. Для GYML-online заданы версия модели `261202`, версия сервиса и образа gyml-online: `1.0.0` и Git-тег: `gyml-online-1.0.0-dev`.
+
+### Развёртывание
+
+1. Опубликовать ML-пакет `v3.3.0-dev` и Git-тег `gyml-online-1.0.0-dev` для проверки в `develop`.
+2. Выполнить новый `data_collect` и обучение моделей.
+3. Перед деплоем сервиса gyml-online с `deploy_env=prod` зарегистрировать новый индекс в `GYML_GNN_USER_INDEX_META` с выбранным сплитом.
+5. Чтобы GYML-online получал ненулевые флаги в рабочих запросах, добавить в рекомендер (back) передачу `features.all_langs`.
+```
+
+
+A:
+
+• Начну со списка изменений между текущей веткой и `develop`, затем сверю контракты между подготовкой данных, обучением, API и деплоем. Рабочие файлы оставлю без изменений.
+
+
+Q:
+
+› wait a sec
+
+
+A:
+
+• Paused. I’ve listed the changed files. No files were modified.
+
+
+Q:
+
+› do we have some instructions for code review?
+
+
+A:
+
+• Yes. The root [AGENTS.md](/workspace/data/AGENTS.md) has a code-review section. For this MR, it says to:
+
+- Compare the current branch with `develop` from their merge base using `git diff develop...HEAD`. Start by listing the changed components.
+- Read the relevant project READMEs and project-level `AGENTS.md` files, then verify the instructions against the source and GitLab CI.
+- Trace contracts across components, including configuration keys, task IDs, schemas, artifact paths, and runtime dependencies.
+- Distinguish confirmed defects from external deployment prerequisites and optional improvements. Flag Spark partition reductions such as `coalesce(1)` for closer inspection if they appear in the diff.
+- Run relevant checks in the declared project environments and report what ran, what could not run, and any material differences from deployment.
+- Keep tracked files unchanged during the review. Missing version or changelog updates alone are expected in a feature MR under this repo’s release procedure.
+
+I’ve only listed the changed files. The review is still paused.
+
+
+Q:
+
+› I don't see instructions about checking readability, maintainability, modularity, clarity, potential performance issues, DRY, KISS, SOLID principles?
+
+
+A:
+
+• The root [AGENTS.md](/workspace/data/AGENTS.md) explicitly says:
+
+> Review correctness, modularity, readability, DRY, KISS, testability, and performance.
+
+My summary omitted that line. The instructions also say to distinguish confirmed defects from optional improvements and avoid presenting unmeasured performance claims as facts.
+
+Maintainability, clarity, and SOLID aren’t named explicitly. I’ll include them when the review resumes and tie any findings to concrete effects, such as duplicated logic that can drift or coupling that makes a change harder to test.
+
+
+Q:
+
+› OK, good. And despite Russin language in description, we will be using English, OK?
+
+
+A:
+
+• Yes. I’ll use English for the review, findings, and progress updates.
+
+
+Q:
+
+› Cool! Lets go
+
+
+A:
+
+• The diff touches ML training and data preparation, the GYML-online service, and two Airflow DAGs. I’ll trace the new features through those components and check how the updated model artifacts reach inference.
+
+• The API adapter and both training paths use the expected feature names. I’m checking two rollout details now: how Airflow selects the published package and whether the archived GNN config still reproduces its checkpoint’s input shape.
+
+• I found two issues in `feature/MLDE-665-all_langs-mlfeature` against `develop`. I’d fix both before merging.
+
+1. **[P1] The new index breaks an Airflow test.** `gyml_online_train` now uses `MLDE-479-nbclean-all_langs`, which is absent from `GYML_GNN_USER_INDEX_META`. The existing test expects a valid production run and fails with `ValueError: Unknown upstream GYML index`. The MR already documents registration as a production prerequisite. To keep CI green while registration is deferred, give the valid and mismatched-split test cases explicit metadata for the new index, and retain the separate unknown-index case. [DAG validation](/workspace/data/airflow/dags/batch/gyml/gyml_online_train.py:226) · [Failing test](/workspace/data/airflow/tests/dags/test_gyml_online_train.py:185)
+
+2. **[P2] The archived GNN config changes the old model’s input shape.** Removing the first `has_pc_platform` entry reduces the archived user numerical input from 11 columns to 10. The training loader preserves repeated feature names when building the tensor, so the duplicate occupied a real input position. Using the edited archive with a checkpoint trained from the original feature list produces a dimension mismatch. Restore the original list in the archive and keep the deduplicated list in the new active config. [Archived graph](/workspace/data/ml/configs/archive/MLDE-479-nbclean/graph/graph.yaml:217) · [Training loader](/workspace/data/ml/data/dataset.py:602)
+
+**Production rollout.** Before promoting the DAGs to `main`, resolve the package and tag pins. Production ML CI publishes `v3.3.0`, while both DAGs select `v3.3.0-dev`. The online DAG also uses the same service tag for both environments, while the production runbook calls for a protected `gyml-online-service-*` tag. The production release needs to account for those pins alongside index registration. [ML publishing rules](/workspace/data/ml/.gitlab-ci.yml:60) · [GNN package pins](/workspace/data/airflow/dags/batch/gyml/gyml_gnn_train.py:171) · [Online package and tag pins](/workspace/data/airflow/dags/batch/gyml/gyml_online_train.py:40) · [Service runbook](/workspace/data/gyml_online/README.md:413)
+
+**Validation.** ML reported 247 passed, 17 skipped, and 1 unexpected pass. All 7 service tests passed with a locally built ML ZIP and synthetic weights. The targeted Airflow tests reported 18 passed and 1 error, described above. Black passed for all touched Python files. `git diff --check` flagged trailing whitespace in the root changelog. Production Docker/Conda, EMR, and deployment were outside the local checks. The working tree stayed clean.
+
+
+Q:
+
+› Great! The archived GNN config changes: those files purpose is only documentary, they don't have any practical use, so we can safely ignore this issue. Airflow test that broken is more interesting. How do you propose to fix it exactly?
+
+
+A:
+
+• I’ll check the existing test cases so I can propose a patch that keeps coverage for valid runs, split mismatches, and unknown indices.
+
+• I’d fix this in the Airflow test. Give the test its own index metadata so it can exercise production validation while registration is pending. The DAG’s validation and the production registry stay as they are.
+
+In [test_gyml_online_train.py](/workspace/data/airflow/tests/dags/test_gyml_online_train.py:185), add this patch alongside the existing `get_current_context` patch inside the loop:
+
+```python
+patch.object(
+    self.pipeline,
+    "GYML_GNN_USER_INDEX_META",
+    {self.pipeline.index_id: {"split": "treatment"}},
+)
+```
+
+Then make the assertions check the reason for each failure:
+
+- Valid date and `treatment` should pass.
+- Invalid date should raise a date-parsing error.
+- Valid date and `control` should raise an error containing `belongs to split treatment`.
+- Keep the existing separate `unknown` case and its `Unknown upstream GYML index` assertion.
+
+Using `self.pipeline.index_id` keeps the test working when the DAG moves to another index. Checking the split error explicitly prevents an unknown-index failure from passing the wrong test. Index registration remains a production rollout prerequisite.
+
+
+Q:
+
+› So, the test should check that 'validate' function works as expected, right?
+
+
+A:
+
+• Yes. The unit test should check the behavior of `validate_run_parameters` with controlled inputs: it accepts a registered index with a valid date and matching split, and rejects an invalid date, an unknown index, or a mismatched split. Whether the current index is registered in the production configuration is a separate rollout check.
+
+
+Q:
+
+› Sure, in test we should use syntetic fixture, not real data. OK, lets fix it
+
+
+A:
+
+• I’ll give the test a synthetic index and registry, then rerun the targeted Airflow tests.
+
+• Fixed the [Airflow validation test](/workspace/data/airflow/tests/dags/test_gyml_online_train.py:185) to use a synthetic index and registry. It checks that a valid configuration passes and that an invalid date, an unknown index, and a mismatched split each fail for the expected reason.
+
+All 19 targeted Airflow tests passed. Black and `git diff --check` also passed.
+
+
+Q:
+
+› OK, approved and commited. Any other findings worth mentioning?
+
+
+A:
+
+• I’ll check the committed diff for anything else that could affect the rollout or the feature contract.
+
+• One additional finding, non-blocking. The service README’s HTTP request schema omits `features.all_langs`. Add it as an optional `list[str]` defaulting to `[]`, and document that explicit `null` returns HTTP 422. The model-input section already mentions it, but the request schema is where API consumers will look. [Service README](/workspace/data/gyml_online/README.md:146)
+
+For the recommender rollout, verify that `features.language` comes from the same primary-language field used in training. The service forwards it directly, while training reads `user_profile.language_code`. If the caller still sends the legacy locale, the API will accept it and the model will receive a different feature at inference. The caller’s mapping wasn’t verified in this review. [Service adapter](/workspace/data/gyml_online/app/service/main.py:109) · [Training dataset](/workspace/data/ml/data/pyspark_job/gyml_online.py:184)
+
+I found no additional merge blockers. The previously noted production package and tag pins still need to be resolved before promotion.
+
+
+Q:
+
+› Oh, I forgot about gyml-online service docs. Fix it for me, please
+
+
+A:
+
+• I’ll add `all_langs` to the HTTP request schema and document what happens when callers omit it or send `null`.
+
+• Updated the [GYML-online README](/workspace/data/gyml_online/README.md:146) in Russian. The HTTP request schema now lists `features.all_langs` as an optional `list[str]` defaulting to `[]`. It also explains that omission yields five zero-valued flags and explicit `null` returns HTTP 422.
+
+`git diff --check` passed.
+
+
+Q:
+
+› About 'features.language comes from the same primary-language field used in training', it is verified. During development we analysed back's code and find out that it is user's primary language.
+
+
+A:
+
+• That closes the training–inference contract check for `features.language`. The recommender rollout still needs to send `features.all_langs` for the five new flags to carry signal.
+
+
+Q:
+
+› OK, great! So merge-request is solving the declared problems, and code quality is not suffering from our changes, right?
+
+
+A:
+
+• Yes. The MR implements the declared feature changes, and I found no remaining merge blockers or material regressions in readability, maintainability, or modularity. GYML-online shares the language encoder between training and inference, and the tests cover the new flags, API defaults, and Airflow validation.
+
+The review supports merging into `develop`. Production rollout still requires the release package and tag, newly trained artifacts, and index registration. The recommender must also send `features.all_langs` for the five flags to carry signal in live requests.
+
+
+Q:
+
+› Wonderful, thanks!
+
+
+A:
+
+• You’re welcome!
+
+
+Q:
+
+› Should we update 'code review' skill?
+
+
+A:
+
+• I’ll check where the review guidance lives and whether this review exposed a gap worth documenting.
+
+• I’d make a small update to the repo’s [code-review guidance](/workspace/data/AGENTS.md:61). The generic review skill already covers evidence and actionable findings. This review surfaced two repo-specific checks worth making explicit:
+
+- **Use synthetic fixtures for unit tests of validation logic.** Check the accepted case and each rejection reason independently of production registrations, index IDs, or rollout state.
+- **Verify how a config or artifact is used before assigning impact.** Trace runtime consumers and distinguish active inputs from documentary snapshots. For API changes, check the published request schema against the implementation.
+
+The existing guidance already covers code quality and external prerequisites. I’d leave that wording as is.
+
+
+Q:
+
+› Yes, good idea, do it, please
+
+
+A:
+
+• I’ll add those two checks to the repository’s code-review guidance.
+
+• Updated the [code-review guidance](/workspace/data/AGENTS.md:61) to trace consumers before assessing config or artifact changes, verify documented API request schemas against the implementation, and use synthetic fixtures to test validation independently of rollout state.
+
+`git diff --check` passed.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a Markdown Q&A transcript.
+
+
+## 2026-12-02 back gyml-online all_langs
+
+
+Q:
+
+› Hi, in this session we will be working on a new task. Task notes doc I started here: '.local/MLDE-666-all_langs-gyml-online.md', can you see it?
+
+
+A:
+
+• I’ll check whether I can read the MLDE-666 notes in this workspace.
+
+• Yes, I can read the [MLDE-666 task notes](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md). They describe adding `all_langs` to the backend recommender’s request to `gyml-online` to match the service API.
+
+
+Q:
+
+› First, check gyml-online service current status in '/workspace/data/gyml_online/'
+
+
+A:
+
+• I’ll check the `gyml_online` working tree, recent commits, and request models to see what the local checkout supports for `all_langs`.
+
+• The local `gyml-online` checkout already supports `all_langs`. It’s on `feature/MLDE-665-all_langs-mlfeature` at `cbbf5622`, with service version `1.0.0` and ML package `v3.3.0-dev`. The locally available `origin/develop` and `origin/main` refs still show `0.2.0`. Deployment status is unverified. [Version file](/workspace/data/gyml_online/versions.yaml)
+
+- `POST /api/v1/inference` accepts `features.all_langs` as an optional array of language codes. Omission defaults to `[]`. Explicit `null` returns HTTP 422.
+- `features.language` is still required on the wire. The service maps it to `primary_lang` for the model.
+- The backend’s `GymlOnlineFeaturesDto` currently sends `language` and has no `all_langs` field. [Service request model](/workspace/data/gyml_online/app/service/main.py:103) · [Backend DTO](/workspace/back/projects/gyml-online-service-client/src/main/java/com/gameram/gyml/online/client/dto/GymlOnlineFeaturesDto.java:20)
+
+Six local service tests passed with a synthetic model. The pinned ML ZIP test was excluded. I recorded the findings in [MLDE-666-001](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:10).
+
+
+Q:
+
+› Great! Now we need to check, what will be the simplest way to add 'all_langs' to the backend's request
+
+
+A:
+
+• I’ll trace where the backend builds the inference payload and check whether it can reuse the account’s saved languages without another account lookup.
+
+• The simplest change is in two places:
+
+1. Add `@JsonProperty("all_langs") private Set<String> allLangs;` to `GymlOnlineFeaturesDto`. Jackson will send it as a JSON array under `features.all_langs`. [DTO](/workspace/back/projects/gyml-online-service-client/src/main/java/com/gameram/gyml/online/client/dto/GymlOnlineFeaturesDto.java:20)
+2. Add `.allLangs(account.getAllLanguages())` in `RecommenderCoreAdapter.getGymlAccountFeatures()`. The adapter already loads the account inside a read-only transaction. Reading its saved languages may trigger a lazy SQL query, but it needs no second account lookup. An account with no saved languages sends `[]`. [Adapter](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/RecommenderCoreAdapter.java:65)
+
+The existing `toBuilder()` carries the field into both control and treatment requests. The wire field `language` still comes from the request locale. I also verified locally that the older service request model accepts and ignores `all_langs`, while the new model forwards it to inference. [Request construction](/workspace/back/projects/recommender-core/src/main/java/com/gameram/recommender/core/recommendations/GymlRealTimeStateMachine.java:354)
+
+Recorded the approach in [MLDE-666-002](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:28).
+
+
+Q:
+
+› Cool! So we could add 'all_langs' and older versions of service will just ignore it?
+
+
+A:
+
+• Yes. I verified that the `gyml-online` **0.2.0** request model accepts the payload and ignores `features.all_langs`. The **1.0.0** model forwards it to inference. Keep sending `features.language`, which both versions require.
+
+
+Q:
+
+› Wonderful! Are we ready to implement this approach? Or is there some open questions?
+
+
+A:
+
+• Yes, we’re ready. There are no open design questions for this change.
+
+We’ll send the account’s saved language codes as `features.all_langs` in both inference requests, using `[]` when the account has none. We’ll keep sending `features.language` from the request locale. The 0.2.0 request model ignores the new field, and 1.0.0 uses it.
+
+The remaining work is implementation and verification at two points: account-to-DTO mapping and the serialized HTTP request.
+
+
+Q:
+
+› Perfect! Lets do it
+
+
+A:
+
+• I’ll add the field to the shared inference DTO, populate it from the account’s saved languages, and verify the mapping and HTTP payload. I’ll use the source-documentation skill to document the request contract.
+
+• The account repository uses the master persistence unit, while the feature method had a replica transaction. I switched the method to a read-only master transaction so it can safely load the account’s lazy language collection. The inference payload changes are in place.
+
+• Implemented `features.all_langs` for both `gyml-online` clients. It sends the account’s saved language codes, or `[]` when none are saved. `features.language` still comes from the request locale. [Request contract](/workspace/back/docs/sources/discovery-events.md:67)
+
+The feature loader now uses a read-only master transaction so it can load the account’s lazy language collection.
+
+Verified on Java 21. Both serialization tests and 45 recommender-core tests passed, with one skipped. Recommender-app and its tests compiled. The adapter integration test could not start because Docker was unavailable.
+
+
+Q:
+
+› I'm reviewing the changes, and I have a question: what are the reasons behind changing 'transactionManager' from 'replica' to 'master'?
+
+
+A:
+
+• The new `account.getAllLanguages()` call needs an open **master JPA session**. `getGymlAccountFeatures()` already loads the account through `AccountRepository`, which is wired to the master persistence unit. That query fetches platforms eagerly and leaves the language collection lazy. [Repository configuration](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/MasterJpaConfiguration.java:21) · [Account query](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/jpa/master/repository/AccountRepository.java:21)
+
+The previous replica transaction kept the replica session open. Using the read-only master transaction keeps the session that loaded the account open while `getAllLanguages()` reads the collection. That prevents a `LazyInitializationException` without changing the datasource used for the account lookup. [Feature loader](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/RecommenderCoreAdapter.java:65)
+
+
+Q:
+
+› I don't get it. Are you saying that if we use 'replica' we will get an exception?
+
+
+A:
+
+• It can throw a `LazyInitializationException`, but a replica transaction doesn’t cause one by itself.
+
+The account is loaded through the **master** repository. The exception can occur if that repository’s session has already closed when `getAllLanguages()` tries to load the lazy collection. A replica transaction keeps a separate session open. Using the master transaction keeps the account’s session open for the language lookup.
+
+I inferred this risk from the repository wiring and fetch query. I haven’t reproduced the exception in an integration test.
+
+
+Q:
+
+› Still don't get it. Are you saying that account is loaded through the master even if we use transactionManager='replica'?
+
+
+A:
+
+• Yes. `AccountRepository` is wired to the **master** datasource. `@Transactional("replicaTransactionManager")` opens a replica transaction, but the account query still goes through `AccountRepository` to **master**. The annotation controls which transaction opens. The repository wiring controls where the query runs. [Repository wiring](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/MasterJpaConfiguration.java:21)
+
+
+Q:
+
+› Can you explain to me, what reasons could be for choosing 'replica' in the first place?
+
+
+A:
+
+• I’ll check the commit that introduced the replica annotation to see whether it gives a reason for that choice.
+
+• A plausible reason was to **offload inference reads from the primary database**. The method reads profile features to build an embedding, so a replica could make sense if some replication lag is acceptable. That’s an inference about the intent. The original MLDE-352 commit (`dedab6585`) doesn’t explain the choice.
+
+The same commit introduced the replica transaction and the query through `AccountRepository`, which was already wired to master. The query fetched platforms up front, and the original method didn’t read the lazy language collection. That explains why the mismatch could go unnoticed. To actually offload this lookup to the replica, the account query itself would need to use the replica datasource. [Repository wiring](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/MasterJpaConfiguration.java:21)
+
+
+Q:
+
+› So, this 'replica' annotations was useless? Or some data was pulled from replica?
+
+
+A:
+
+• For this method, yes: the replica annotation didn’t serve a data-read purpose. The account and its platforms were fetched together through the master repository, and the remaining feature values came from that loaded account.
+
+The annotation could still open a read-only replica transaction, but the method issued no queries through it. This applies to `getGymlAccountFeatures()` specifically.
+
+
+Q:
+
+› Tell me again, why we can't use replica to pull all languages here?
+
+
+A:
+
+• We **can** read all languages from the replica. That would require a query wired to the replica, such as a replica repository method that returns the saved language codes for the account ID.
+
+The current implementation uses `account.getAllLanguages()`. That call lazy-loads the language collection through the **same master JPA session** that loaded the `Account`. Setting the method’s transaction manager to `replica` doesn’t move that entity or its lazy reads to the replica.
+
+I chose the read-only master transaction to reuse the existing account lookup and getter. A separate replica query would offload the language read, with the tradeoff that a recent language update might be missing until replication catches up.
+
+
+Q:
+
+› OK, got it. Probably we will be needing this reasoning behind annotation change in our merge-request description. For now just save it in notes, will you?
+
+
+A:
+
+• I’ll add the transaction rationale to the MLDE-666 notes so it’s ready to use in the merge request.
+
+• Saved the rationale in [MLDE-666-004](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:46) for the merge request. It explains why the account query already ran on master, why the lazy language lookup motivated the transaction change, and what a replica-based implementation would require.
+
+
+Q:
+
+› Can you point to a place where accountRepository wired to master?
+
+
+A:
+
+• I’ll pull up the exact repository and datasource wiring.
+
+• The wiring starts at `@EnableJpaRepositories` in [MasterJpaConfiguration.java](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/MasterJpaConfiguration.java:22):
+
+```java
+@EnableJpaRepositories(
+        basePackages = "com.gameram.recommender.app.bridge.jpa.master.repository",
+        entityManagerFactoryRef = "masterEntityManagerFactory",
+        transactionManagerRef = "masterTransactionManager"
+)
+```
+
+[`AccountRepository`](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/jpa/master/repository/AccountRepository.java:1) is in that exact package. The [`masterEntityManagerFactory`](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/MasterJpaConfiguration.java:47) receives `masterDataSource`, which is configured from [`spring.datasource.master`](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/MasterJpaConfiguration.java:28).
+
+
+Q:
+
+› Another question: in 'RecommenderCoreAdapterTest.java' do we have to use EntityManager? Can't we use something similar to 'platforms' solution?
+
+
+A:
+
+• I’ll compare how the test persists platforms and languages, and check whether an existing repository can seed the language rows.
+
+• We don’t have to use `EntityManager`. The difference is who owns each relationship.
+
+- **Platforms:** `Account.platforms` owns the `account_platforms` join table. Setting `.platforms(...)` and saving the account writes the links. [Platform mapping](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/jpa/master/model/Account.java:110)
+- **Languages:** `Account.accountLanguages` is the inverse side (`mappedBy = "account"`) and has no persist cascade. Each link is an `AccountLanguage` entity. Setting `.accountLanguages(...)` and saving the account alone won’t insert those rows. [Language mapping](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/jpa/master/model/AccountLanguage.java:18)
+
+We could seed the rows with `masterJdbcTemplate`, as the GYML controller test already does with JDBC. I used `EntityManager` for both the insert and `clear()`, so the adapter reads the saved rows from the database in a fresh persistence context. [Current fixture](/workspace/back/projects/recommender-app/src/test/java/com/gameram/recommender/app/bridge/RecommenderCoreAdapterTest.java:82)
+
+
+Q:
+
+› If we already using masterJdbcTemplate, wouldn't it be better to use it too here?
+
+
+A:
+
+• Yes. I’ll use `masterJdbcTemplate` to insert the language rows and keep `EntityManager.clear()` so the adapter reads them back from the database.
+
+• Yes. [RecommenderCoreAdapterTest](/workspace/back/projects/recommender-app/src/test/java/com/gameram/recommender/app/bridge/RecommenderCoreAdapterTest.java:87) now inserts the language rows with `masterJdbcTemplate`. It uses `EntityManager` only to clear the persistence context before the read-back.
+
+The test compiled on Java 21. Docker was unavailable, so the integration test stopped during Testcontainers initialization.
+
+
+Q:
+
+› Hm, you think this is 'better'? I'm not sure, proba
+
+› sorry
+
+
+A:
+
+• On balance, I’d lean toward the original. `masterJdbcTemplate` matches how the controller test seeds rows, but here we still use `EntityManager.clear()` before reading them back. Using `EntityManager` for both keeps the fixture simpler. I’ll leave the current version as-is while you review.
+
+
+Q:
+
+› Hm, you think this is 'better'? I'm not sure, probably not
+
+
+A:
+
+• I agree. The fixture still needs `EntityManager.clear()`, so I’ll use `EntityManager` for the insert too and remove the extra JDBC dependency.
+
+• Reverted the JDBC fixture change. `RecommenderCoreAdapterTest` uses one `EntityManager` for both inserting the language rows and clearing the persistence context. The tests compiled on Java 21.
+
+
+Q:
+
+› OK, I'm not an expert in spring JPA, so I can't make a qualified decision about db-related code, but I think the implementation looks like valid solution.
+
+
+A:
+
+• Agreed. The transaction now matches the repository that loads the account, and the fixture checks that saved languages make it into the DTO. The remaining verification gap is running that integration test in a Docker-enabled environment.
+
+
+Q:
+
+› I can run tests for you, give me commands to run and I'll do it
+
+
+A:
+
+• From the backend repository root, with Docker running, run the adapter integration test that I couldn’t run here:
+
+```bash
+./gradlew :recommender-app:test \
+  --tests '*RecommenderCoreAdapterTest.testGetGymlAccountFeatures'
+```
+
+It checks that the adapter reads saved language codes from PostgreSQL and returns an empty set for an account with no saved languages.
+
+To rerun the checks that already passed on Java 21:
+
+```bash
+./gradlew :gyml-online-service-client:test :recommender-core:test
+```
+
+If the adapter test fails, send me the first `Caused by` block from the output.
+
+
+Q:
+
+› Hm, I don't get it, I have docker but it says I'm not? : '''Caused by: java.lang.IllegalStateException: Could not find a valid Docker environment. Please see logs and check configuration
+	at org.testcontainers.dockerclient.DockerClientProviderStrategy.lambda$getFirstValidStrategy$7(DockerClientProviderStrategy.java:274)
+	at java.base/java.util.Optional.orElseThrow(Optional.java:403)
+	at org.testcontainers.dockerclient.DockerClientProviderStrategy.getFirstValidStrategy(DockerClientProviderStrategy.java:265)
+	at org.testcontainers.DockerClientFactory.getOrInitializeStrategy(DockerClientFactory.java:154)
+	at org.testcontainers.DockerClientFactory.getRemoteDockerUnixSocketPath(DockerClientFactory.java:165)
+	at org.testcontainers.containers.localstack.LocalStackContainer.<init>(LocalStackContainer.java:124)
+	at org.testcontainers.containers.localstack.LocalStackContainer.<init>(LocalStackContainer.java:106)
+	at com.gameram.recommender.app.TestcontainersRunner.<clinit>(TestcontainersRunner.java:48)
+	... 18 more'''
+
+
+A:
+
+• That stack trace shows Testcontainers failed to connect to Docker. I’ll check the project’s Testcontainers version and what output will distinguish a socket problem from an API-version mismatch.
+
+• Docker can be installed and working while Testcontainers fails to connect. That stack trace is Testcontainers’ summary. The lines above it usually show which endpoint it tried and why it failed. [Testcontainers troubleshooting](https://java.testcontainers.org/error_missing_container_runtime_environment/)
+
+Run these in the **same terminal** where you ran Gradle:
+
+```bash
+docker version
+docker context ls
+printenv DOCKER_HOST DOCKER_CONTEXT
+```
+
+- If `docker version` shows a **Server** section, the CLI can reach the daemon. The active context and `DOCKER_HOST` help identify whether Testcontainers is trying a different socket.
+- If the output above the exception says **`client version ... is too old`**, it’s an API-version mismatch. This project resolves Testcontainers `1.20.4`. [Docker API compatibility](https://docs.docker.com/reference/api/engine/)
+
+If Docker shows a Server section, rerun the test with `--info` and send me the **`Attempted configurations were:`** block. That’s the useful part for diagnosing this error. [Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/) · [Testcontainers Docker host configuration](https://java.testcontainers.org/features/configuration/#customizing-docker-host-detection)
+
+```bash
+./gradlew :recommender-app:test \
+  --tests '*RecommenderCoreAdapterTest.testGetGymlAccountFeatures' \
+  --info
+```
+
+
+Q:
+
+› Commands run result: '''$  docker version
+Client: Docker Engine - Community
+ Version:           29.4.0
+ API version:       1.54
+ Go version:        go1.26.1
+ Git commit:        9d7ad9f
+ Built:             Tue Apr  7 08:36:07 2026
+ OS/Arch:           linux/amd64
+ Context:           default
+
+Server: Docker Engine - Community
+ Engine:
+  Version:          29.4.0
+  API version:      1.54 (minimum version 1.40)
+  Go version:       go1.26.1
+  Git commit:       daa0cb7
+  Built:            Tue Apr  7 08:36:07 2026
+  OS/Arch:          linux/amd64
+  Experimental:     false
+ containerd:
+  Version:          v2.2.3
+  GitCommit:        77c84241c7cbdd9b4eca2591793e3d4f4317c590
+ runc:
+  Version:          1.3.5
+  GitCommit:        v1.3.5-0-g488fc13e
+ docker-init:
+  Version:          0.19.0
+  GitCommit:        de40ad0
+
+
+$  docker context ls
+NAME        DESCRIPTION                               DOCKER ENDPOINT               ERROR
+default *   Current DOCKER_HOST based configuration   unix:///var/run/docker.sock
+
+$  printenv DOCKER_HOST DOCKER_CONTEXT
+$
+'''
+
+
+A:
+
+• Docker is reachable on the default socket. I’ll check which API version this project’s Testcontainers client requests and how to override it for one test run.
+
+• Docker is running and reachable on `/var/run/docker.sock`. The likely problem is an **API-version mismatch**. Your daemon requires API **1.40 or newer**, and I checked that this project’s Testcontainers `1.20.4` defaults to **1.32**. The Docker CLI uses **1.54**, so `docker version` succeeds. [Docker API compatibility](https://docs.docker.com/reference/api/engine/) · [Testcontainers issue](https://github.com/testcontainers/testcontainers-java/issues/11212)
+
+Try a one-run override that leaves the repo and Docker configuration alone:
+
+```bash
+JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Dapi.version=1.44" \
+  ./gradlew --no-daemon :recommender-app:test \
+  --tests '*RecommenderCoreAdapterTest.testGetGymlAccountFeatures' \
+  --info
+```
+
+If it still fails, paste the **`Attempted configurations were:`** block. That will show whether the daemon rejected the API version or the test process hit a different issue.
+
+
+Q:
+
+› Great, now it's working: '''JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Dapi.version=1.44" ./gradlew --no-daemon :recommender-app:test --tests '*RecommenderCoreAdapterTest.testGetGymlAccountFeatures' --info
+
+Finished generating test XML results (0.016 secs) into: /home/vlk/data/gitlab/gameram/back/projects/recommender-app/build/test-results/test
+Generating HTML test report...
+Finished generating test html results (0.014 secs) into: /home/vlk/data/gitlab/gameram/back/projects/recommender-app/build/reports/tests/test
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.5/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 29s
+64 actionable tasks: 14 executed, 50 up-to-date
+'''
+
+
+A:
+
+• The adapter integration test passed on your machine. I’ll record the result and the one-run Docker API override in the task notes.
+
+• The targeted adapter integration test passed. Together with the serialization tests, it verifies the saved-language mapping and the JSON payload, including `[]` for accounts without saved languages.
+
+I recorded the result and Docker API override in [MLDE-666-005](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:54).
+
+
+Q:
+
+› Is there dev instructions in repo, where we could add info about docker problem fix?
+
+
+A:
+
+• I’ll look for the repository’s existing Docker and Testcontainers guidance so the fix has a natural home.
+
+• Yes. [CLAUDE.md → Development Commands → Build and Test](/workspace/back/CLAUDE.md:27) is the best place. It already lists the Gradle test commands, and `AGENTS.md` points contributors there.
+
+I’d add a short **Docker API troubleshooting** note directly below those commands. It should explain how to recognize the API-version mismatch and show the one-run `JAVA_TOOL_OPTIONS` override that worked for you.
+
+
+Q:
+
+› Cool! Do it, please
+
+
+A:
+
+• I’ll add the verified Docker API workaround under Build and Test, with the symptom that tells developers when to use it.
+
+• Added the Docker API troubleshooting note under [Build and Test](/workspace/back/CLAUDE.md:52). It explains how to identify the version mismatch and shows the one-run `-Dapi.version=1.44` workaround. Verified the Bash syntax and `git diff --check`.
+
+
+Q:
+
+› Great! Do we have instructions about creating gitlab merge-request descriptions?
+
+
+A:
+
+• I’ll check the current checkout for MR description templates and confirm which drafting instructions are available.
+
+• Yes. The local Codex skill [gitlab-mr-description](/home/dev/.codex/skills/gitlab-mr-description/SKILL.md) provides the instructions. It compares the source branch against the target and produces three paste-ready Markdown variants in Russian by default: short, medium, and full.
+
+I found no MR description template in the repository itself.
+
+
+Q:
+
+› OK, good. Give me the MR description
+
+
+A:
+
+• I’ll use the `gitlab-mr-description` skill to draft three Russian Markdown versions for MLDE-666, including the transaction-manager rationale and the integration test you ran.
+
+• Подготовлено по коммитам `feature/MLDE-666-all_langs-gyml-online` относительно `origin/develop`.
+
+**Краткое описание**
+
+```markdown
+- Бэкенд передаёт сохранённые языки аккаунта в `features.all_langs` при запросе эмбеддинга у `gyml-online`. Если языков нет, отправляется `[]`.
+- Поле `features.language` сохраняет язык локали запроса. Проверенная версия сервиса `0.2.0` игнорирует новое поле, а версия `1.0.0` использует его для инференса.
+- Сериализация запроса и чтение языков из PostgreSQL проверены тестами.
+```
+
+**Оптимальное описание**
+
+```markdown
+- В запросы к control- и treatment-клиентам `gyml-online` добавлено поле `features.all_langs` с кодами сохранённых языков аккаунта. При отсутствии языков отправляется `[]`. Поле `features.language` по-прежнему содержит язык локали запроса.
+- `getGymlAccountFeatures()` переведён на read-only транзакцию `masterTransactionManager`. `AccountRepository` уже читает аккаунт через master, а новый вызов `getAllLanguages()` загружает ленивую коллекцию языков в том же JPA-контексте.
+- Проверенная модель запроса `gyml-online` версии `0.2.0` принимает запрос и игнорирует `all_langs`. Версия `1.0.0` передаёт массив модели.
+- Прошли два теста сериализации, 45 тестов `recommender-core` и целевой интеграционный тест адаптера. Один тест `recommender-core` пропущен.
+- В `CLAUDE.md` описан разовый обход несовместимости Docker API с Testcontainers.
+```
+
+**Полное описание**
+
+```markdown
+- **Цель** — передавать сохранённые языки аккаунта в `gyml-online`, чтобы модель могла использовать их при расчёте эмбеддинга.
+
+### Добавлено
+
+- Поле `features.all_langs` в общем DTO запроса к control- и treatment-клиентам. Оно содержит массив уникальных кодов языков из профиля аккаунта. При отсутствии сохранённых языков отправляется `[]`.
+- Проверки сериализации массива, включая пустой список и сохранение `all_langs` при вызове `toBuilder()`. Интеграционный тест адаптера проверяет аккаунты с сохранёнными языками и без них.
+- Инструкция в `CLAUDE.md` для локального запуска Testcontainers с `-Dapi.version=1.44`, если Docker Engine отклоняет версию API клиента.
+
+### Удалено
+
+- Функциональных удалений нет.
+
+### Изменено
+
+- `RecommenderCoreAdapter.getGymlAccountFeatures()` использует read-only транзакцию `masterTransactionManager`. `AccountRepository` и раньше загружал аккаунт через master. Теперь тот же JPA-контекст остаётся открытым, пока `Account.getAllLanguages()` загружает ленивую коллекцию языков.
+- `features.language` сохраняет прежний источник — локаль запроса. Проверенная модель запроса сервиса `0.2.0` принимает запрос и игнорирует `all_langs`. В версии `1.0.0` массив передаётся модели для инференса.
+
+### Проверка
+
+- На Java 21 прошли оба теста `gyml-online-service-client` и 45 тестов `recommender-core`. Один тест `recommender-core` пропущен.
+- `recommender-app:compileTestJava` прошёл.
+- `RecommenderCoreAdapterTest.testGetGymlAccountFeatures` прошёл на Docker Engine 29.4.0 с разовым переопределением версии API.
+- `git diff --check` прошёл.
+```
+
+
+Q:
+
+› No special notes for deploy?
+
+
+A:
+
+• I’ll check the rollout order and CI rules so the MR can distinguish the backend release from the `gyml-online` model release.
+
+• Yes. I’d add this to the full MR description:
+
+```markdown
+### Развёртывание
+
+- Достаточно штатного деплоя `recommender-app`. Миграции БД, изменения схемы Redis и дополнительные настройки бэкенда не требуются.
+- Синхронный деплой с `gyml-online` не требуется. Проверенная версия `0.2.0` принимает запрос и игнорирует `features.all_langs`. Версия `1.0.0` принимает и старый запрос, подставляя `[]`.
+- Модель начнёт использовать сохранённые языки после обновления обоих компонентов. На стороне `gyml-online` версия `1.0.0` развёртывается отдельно с ML-пакетом `v3.3.0-dev` и весами модели, обученной с новыми признаками.
+```
+
+
+Q:
+
+› OK. But I would just say something like: 'No special requirements for deploy', or some such. No need to overload user with information that require no actions.
+
+
+A:
+
+```markdown
+### Развёртывание
+
+- Специальных требований к развёртыванию нет.
+```
+
+
+Q:
+
+› Perfect!
+
+
+A:
+
+• Glad that works.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the `export-session-dialog` skill to save today’s conversation as a Markdown transcript.
