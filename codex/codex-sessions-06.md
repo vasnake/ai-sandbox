@@ -1907,3 +1907,481 @@ Q:
 A:
 
 • I’ll use the `export-session-dialog` skill to save today’s conversation as a Markdown transcript.
+
+## 2026-12-03 gyml all_langs (data)
+
+Q:
+
+› Hi, I have a follow-up question for our MLDE-665
+
+
+A:
+
+• Hi! What’s your follow-up question about MLDE-665?
+
+
+Q:
+
+› In gyml_online service, we documented that if we pass 'features.all_langs: null' in http request, then service will return http 422 error, right?
+
+
+A:
+
+• I’ll check the current request model and where we documented the `null` behavior.
+
+• Yes. The full MR description says that explicit `"all_langs": null` returns **HTTP 422**, and the endpoint test verifies it. Omitting `features.all_langs` defaults to `[]`; sending `[]` explicitly is also valid. Both produce five zero flags. [Request model](/workspace/data/gyml_online/app/service/main.py:110) · [Endpoint test](/workspace/data/gyml_online/app/tests/test_endpoints.py:56)
+
+
+Q:
+
+› OK, the question is: could we treat that null in request the same way as omitted field or empty list?
+
+
+A:
+
+• Yes. We can make `features.all_langs` nullable and treat explicit `null`, an omitted field, and `[]` as an empty list. All three would produce five zero flags, while invalid types such as `"en"` would still return HTTP 422.
+
+The model encoder already treats `None` as empty. The change is at the HTTP validation boundary, plus updating the endpoint test and documentation. No model changes or retraining are needed. [Request model](/workspace/data/gyml_online/app/service/main.py:110) · [Encoder](/workspace/data/ml/gyml/language_flags.py:17)
+
+
+Q:
+
+› OK, lets implement this
+
+
+A:
+
+• I’ll update the request model and adapter, then test that `null`, omission, and `[]` all reach the model as an empty list.
+
+• GYML-online now treats `"all_langs": null`, an omitted field, and `[]` the same way. All three produce five zero language flags. Populated arrays still pass through, and a scalar such as `"en"` still returns HTTP 422.
+
+Updated the README and changelog. All **9 local endpoint tests** passed, and OpenAPI confirms the field is optional and nullable. No model changes or retraining are needed.
+
+
+Q:
+
+› Great, approved, commited.
+
+
+A:
+
+• Thanks! The `all_langs: null` follow-up is complete.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a Q/A Markdown file.
+
+## 2026-12-03 gyml all_langs (back)
+
+Q:
+
+› Hi, I have a follow-up question for MLDE-666
+
+
+A:
+
+• Hi! What’s your follow-up on MLDE-666?
+
+
+Q:
+
+› We had a discussion about replica vs master wiring in this block: '''@Transactional(transactionManager = "masterTransactionManager", readOnly = true)
+    @Override
+    public GymlOnlineFeaturesDto getGymlAccountFeatures(AccId accId)''', remember?
+
+
+A:
+
+• Yes. `getGymlAccountFeatures()` already loaded the account through the master-wired `AccountRepository`. We switched the method from a read-only replica transaction to a read-only master transaction so `account.getAllLanguages()` could load the lazy language collection in the same JPA session. The account lookup itself still uses the same datasource.
+
+We saved the rationale in [MLDE-666-004](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:46).
+
+
+Q:
+
+› OK, the question is: if we want to use replica for reading data (not writing!) in recommender, what would it take to achieve this? In simplest possible form?
+
+
+A:
+
+• I’ll check the recommender’s replica wiring and existing read paths to find the smallest change that would actually send the GYML feature lookup to the replica.
+
+• For `getGymlAccountFeatures()`, the simplest solution is to **use the existing `replicaJdbcTemplate` for the whole lookup**. Inject it into a small read repository and run a parameterized `SELECT` for the account fields, platform codes, and saved language codes. Map the result to the same `GymlOnlineFeaturesDto`. That keeps the change local to one read path and avoids adding replica JPA entities. [Replica wiring](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/ReplicaJpaConfiguration.java:43)
+
+The datasource is already configured through `DATABASE_URL` for replica and `DATABASE_MASTER_URL` for master. Changing `@Transactional` alone leaves SQL routing with the repository or template that executes the query. [Datasource configuration](/workspace/back/projects/recommender-app/src/main/resources/application.yml:23)
+
+For the recommender more broadly, move reads one at a time where replication lag is acceptable. Keep reads that need to see a just-completed write on master. I recorded the approach in [MLDE-666-006](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:64).
+
+
+Q:
+
+› Can you show me the diff for that solution?
+
+
+A:
+
+• I’ll sketch the patch without applying it. I’ll check the SQL column types and how the existing test would need to seed data for a separate replica connection.
+
+• I’d move the **entire feature lookup** to one `SELECT` through `replicaJdbcTemplate`. That gives us the account fields, platforms, and languages from the same database snapshot. Here’s the proposed production diff. I haven’t applied it.
+
+**`RecommenderCoreAdapter.java`**
+
+```diff
++import com.gameram.recommender.app.bridge.jdbc.GymlAccountFeaturesRepository;
+-import com.gameram.protocol.model.AvatarType;
+-import com.gameram.recommender.app.bridge.jpa.master.model.Platform;
+-import org.apache.commons.lang3.StringUtils;
+
++    private final GymlAccountFeaturesRepository gymlAccountFeaturesRepository;
+
+-    @Transactional(transactionManager = "masterTransactionManager", readOnly = true)
++    @Transactional(transactionManager = "replicaTransactionManager", readOnly = true)
+     @Override
+     public GymlOnlineFeaturesDto getGymlAccountFeatures(AccId accId) {
+-        Account account = accountRepository.findByIdWithPlatforms(accId.getAccountId()).orElseThrow();
+-        Set<String> platforms = account.getPlatforms().stream()
+-            .map(Platform::getCode)
+-            .collect(Collectors.toSet());
+-        return GymlOnlineFeaturesDto.builder()
+-            .age(AgeUtils.getAgeFromBirthDate(account.getBirthDate()).orElse(null))
+-            .gender(account.getGender())
+-            .allLangs(account.getAllLanguages())
+-            .hasAbout(StringUtils.isNotEmpty(account.getAbout()) ? 1 : 0)
+-            .hasLink(StringUtils.isNotEmpty(account.getLink()) ? 1 : 0)
+-            .hasName(StringUtils.isNotEmpty(account.getName()) ? 1 : 0)
+-            .hasNickname(StringUtils.isNotEmpty(account.getNickname()) ? 1 : 0)
+-            .hasAvatar(AvatarType.CUSTOM == account.getAvatarType() ? 1 : 0)
+-            .platforms(platforms)
+-            .build();
++        return gymlAccountFeaturesRepository.findByAccountId(accId.getAccountId());
+     }
+```
+
+**New `bridge/jdbc/GymlAccountFeaturesRepository.java`**
+
+```java
+package com.gameram.recommender.app.bridge.jdbc;
+
+import com.gameram.gyml.online.client.dto.GymlOnlineFeaturesDto;
+import com.gameram.protocol.model.AccountGender;
+import com.gameram.recommender.app.utils.AgeUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.Set;
+
+@Repository
+@RequiredArgsConstructor
+public class GymlAccountFeaturesRepository {
+
+    @Qualifier("replicaJdbcTemplate")
+    private final JdbcTemplate replicaJdbcTemplate;
+
+    public GymlOnlineFeaturesDto findByAccountId(long accountId) {
+        return replicaJdbcTemplate.query("""
+            SELECT a.birth_date, a.gender,
+                   CASE WHEN a.about <> '' THEN 1 ELSE 0 END AS has_about,
+                   CASE WHEN a.link <> '' THEN 1 ELSE 0 END AS has_link,
+                   CASE WHEN a.name <> '' THEN 1 ELSE 0 END AS has_name,
+                   CASE WHEN a.nickname <> '' THEN 1 ELSE 0 END AS has_nickname,
+                   CASE WHEN a.avatar_type = 'CUSTOM' THEN 1 ELSE 0 END AS has_avatar,
+                   ARRAY(
+                       SELECT l.code
+                       FROM account_languages al
+                       JOIN language l ON l.id = al.language_id
+                       WHERE al.account_id = a.id
+                   ) AS all_langs,
+                   ARRAY(
+                       SELECT p.code
+                       FROM account_platforms ap
+                       JOIN platform p ON p.id = ap.platform_id
+                       WHERE ap.account_id = a.id
+                   ) AS platforms
+            FROM account a
+            WHERE a.id = ?
+            """, (row, rowNum) -> {
+                LocalDateTime birthDate = row.getObject("birth_date", LocalDateTime.class);
+                String gender = row.getString("gender");
+                return GymlOnlineFeaturesDto.builder()
+                    .age(birthDate == null ? null : AgeUtils.getAgeFromBirthDate(birthDate.toInstant(ZoneOffset.UTC)).orElse(null))
+                    .gender(gender == null ? null : AccountGender.valueOf(gender))
+                    .hasAbout(row.getInt("has_about"))
+                    .hasLink(row.getInt("has_link"))
+                    .hasName(row.getInt("has_name"))
+                    .hasNickname(row.getInt("has_nickname"))
+                    .hasAvatar(row.getInt("has_avatar"))
+                    .allLangs(Set.copyOf(Arrays.asList((String[]) row.getArray("all_langs").getArray())))
+                    .platforms(Set.copyOf(Arrays.asList((String[]) row.getArray("platforms").getArray())))
+                    .build();
+            }, accountId).stream().findFirst().orElseThrow();
+    }
+}
+```
+
+The `replicaJdbcTemplate` qualifier is what routes the SQL. The existing integration test would also need to commit its master-side fixtures before reading them through the separate replica connection. I’d verify the timestamp-to-age mapping and the empty language and platform arrays in that test.
+
+
+Q:
+
+› OK, save this diff to our notes, please
+
+
+A:
+
+• I’ll add the proposed replica-read diff to the MLDE-666 notes with a stable section ID.
+
+• Saved the proposed replica-read diff and its test considerations in [MLDE-666-007](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:72). It remains a draft.
+
+
+Q:
+
+› OK, I think you will agree that this solution could be good only in the case of emergency, otherwise it's unacceptable. A decent engineer would strongly object to this solution, don't you think?
+
+
+A:
+
+• I’d object to merging **this particular diff** as a routine follow-up. It moves feature mapping from Java into SQL, repeats details already captured by the JPA mappings, and introduces an explicit UTC conversion for `birth_date` that we’d need to verify. That’s more behavior to maintain for a change whose goal is just to move a read.
+
+A JDBC projection can be a sound design when there’s a measured reason for it. Here, I’d keep the current read-only master transaction unless we have evidence that this lookup needs to move. If replica reads become a requirement, I’d first look at a dedicated replica repository that keeps the existing feature mapping in Java.
+
+
+Q:
+
+› I was told that in 'back' project already exist solution for routing read queries to replica. What would it take to implement this approach in recommender?
+
+
+A:
+
+• I’ll trace how `back-mono` routes reads to the replica and compare that with the recommender’s current JPA setup.
+
+• Yes. `back-mono` already has the approach we want. Its JPA repositories use a **routing datasource** that defaults to master. `@UseDataSource(REPLICA)` selects the replica before Spring opens the transaction. `TransactionRunner.executeReadOnlyInReplica(...)` combines that opt-in with a read-only transaction. `readOnly = true` by itself leaves the default route in place. [Datasource routing](/workspace/back/projects/back-mono/src/main/java/com/gameram/common/config/jpa/CustomJpaConfiguration.java:83) · [Transaction runner](/workspace/back/projects/back-mono/src/main/java/com/gameram/common/TransactionRunner.java:51)
+
+For the recommender, the smallest port would be:
+
+1. Put the existing master and replica connection pools behind a master-default router for the JPA persistence unit that owns `AccountRepository`.
+2. Reuse the `@UseDataSource` annotation and routing aspect, then add `@UseDataSource(REPLICA)` to `getGymlAccountFeatures()`. The existing repository query, lazy language loading, and DTO mapping can all stay in place.
+3. Test that the annotated method obtains a replica connection and that an ordinary call still obtains a master connection.
+
+The main caveat is transaction timing. The route has to be chosen **before** the connection is acquired. If the method joins an existing master transaction, its reads stay on master. [Routing aspect](/workspace/back/projects/back-mono/src/main/java/com/gameram/common/config/jpa/DatasourceAspect.java:10) · [Existing routing test](/workspace/back/projects/back-mono/src/test/java/com/gameram/common/CustomJpaConfigurationTest.java:104)
+
+I recorded this option in [MLDE-666-008](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:177).
+
+
+Q:
+
+› Interesting, can you show me the diff for this solution, ignoring test for the moment?
+
+
+A:
+
+• I’ll draft the production diff with the existing transaction manager names and JPA mappings. I’ll leave the tests out and won’t apply the patch.
+
+• Here’s the proposed production diff, with tests omitted. It follows the `back-mono` pattern: choose the route before Spring opens the transaction, then let the existing JPA repository use that route. I haven’t applied it.
+
+**`MasterJpaConfiguration.java`**
+
+```diff
++import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
++import java.util.Map;
+
++    @Bean("accountRoutingDataSource")
++    public DataSource accountRoutingDataSource(
++        @Qualifier("masterDataSource") DataSource master,
++        @Qualifier("replicaDataSource") DataSource replica
++    ) {
++        AbstractRoutingDataSource routing = new AbstractRoutingDataSource() {
++            @Override
++            protected Object determineCurrentLookupKey() {
++                return ReplicaRoutingAspect.isReplicaRequested();
++            }
++        };
++        routing.setTargetDataSources(Map.of(false, master, true, replica));
++        routing.setDefaultTargetDataSource(master);
++        return routing;
++    }
++
+     @Bean(name = "masterEntityManagerFactory")
+     public LocalContainerEntityManagerFactoryBean masterEntityManagerFactory(
+-            @Qualifier("masterDataSource") DataSource dataSource,
++            @Qualifier("accountRoutingDataSource") DataSource dataSource,
+             EntityManagerFactoryBuilder builder) {
+```
+
+**New `bridge/config/UseReplica.java`**
+
+```java
+package com.gameram.recommender.app.bridge.config;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface UseReplica {
+}
+```
+
+**New `bridge/config/ReplicaRoutingAspect.java`**
+
+```java
+package com.gameram.recommender.app.bridge.config;
+
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
+import org.aspectj.lang.annotation.Aspect;
+import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
+
+@Aspect
+@Component
+@Order(-100)
+public class ReplicaRoutingAspect {
+    private static final ThreadLocal<Boolean> REPLICA_REQUESTED = new ThreadLocal<>();
+
+    static boolean isReplicaRequested() {
+        return Boolean.TRUE.equals(REPLICA_REQUESTED.get());
+    }
+
+    @Around("@annotation(com.gameram.recommender.app.bridge.config.UseReplica)")
+    public Object routeToReplica(ProceedingJoinPoint invocation) throws Throwable {
+        Boolean previous = REPLICA_REQUESTED.get();
+        REPLICA_REQUESTED.set(true);
+        try {
+            return invocation.proceed();
+        } finally {
+            if (previous == null) {
+                REPLICA_REQUESTED.remove();
+            } else {
+                REPLICA_REQUESTED.set(previous);
+            }
+        }
+    }
+}
+```
+
+**`RecommenderCoreAdapter.java`**
+
+```diff
++import com.gameram.recommender.app.bridge.config.UseReplica;
+
++    @UseReplica
+     @Transactional(transactionManager = "masterTransactionManager", readOnly = true)
+     @Override
+     public GymlOnlineFeaturesDto getGymlAccountFeatures(AccId accId) {
+```
+
+`masterTransactionManager` remains the bean name for the persistence unit that owns `AccountRepository`. With the router underneath it, `@UseReplica` selects the physical connection for this method. The method body stays intact, including `account.getAllLanguages()`. If the call joins a transaction that already holds a master connection, it continues using that connection.
+
+
+Q:
+
+› Interesting, much better, thanks. Though 'accountRoutingDataSource' tell us that only account should use it? Probably 'recommenderRoutingDataSource' would be better?
+
+
+A:
+
+• Yes, `recommenderRoutingDataSource` is clearer. The router sits under the recommender’s master-default JPA persistence unit, which serves several repositories, including `AccountRepository`.
+
+I’d use `recommenderRoutingDataSource` for both the bean name and its `@Qualifier`. The existing replica-only persistence unit would still connect directly to `replicaDataSource`.
+
+
+Q:
+
+› Great! Save fixed diff to our notes, please
+
+
+A:
+
+• I’ll save the revised routing diff with `recommenderRoutingDataSource` as both the bean name and qualifier.
+
+• Saved the revised diff in [MLDE-666-009](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:193). It uses `recommenderRoutingDataSource` for both the bean name and qualifier. The patch remains unapplied.
+
+
+Q:
+
+› Thanks. As I understand it, there is third option: refactor recommender's JPA in such a way that it have no explicit master connections?
+
+
+A:
+
+• I’ll check what would need to change if the recommender used one routed persistence unit, as `back-mono` does.
+
+• Yes. The third option is **one routed JPA persistence unit for the whole recommender**. The master and replica connection pools would still exist. Service methods would stop naming `masterTransactionManager` or `replicaTransactionManager` and use one transaction manager instead. The router would default to master, and eligible reads would opt into replica with `@UseReplica`.
+
+The migration detail that matters most is preserving where existing reads go. Today, the country, status, tribe, and tribe-member repositories are wired directly to replica. With a master-default router, their callers would need to opt into replica explicitly. I found no duplicate entity or repository class names across the two packages, but we’d still need to verify Hibernate startup and test both routes. [Current replica configuration](/workspace/back/projects/recommender-app/src/main/java/com/gameram/recommender/app/bridge/config/ReplicaJpaConfiguration.java:18)
+
+This is closer to the `back-mono` setup and makes sense as a recommender-wide refactor. The earlier narrow patch is enough to move just the GYML feature lookup. I recorded the third option in [MLDE-666-010](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:293).
+
+
+Q:
+
+› Cool! I like it. Probably with setting replica-default router though. Can you show me the diff for that (ignoring tests)?
+
+
+A:
+
+• I’ll draft the unified-JPA diff with replica as the default read route and check which existing reads need to stay on master. I’ll leave test changes out of the preview.
+
+• The online-status lookup uses the master-wired repository today, even though its transaction names the replica manager. I’ll preserve that route in the draft and move the GYML feature lookup to the replica.
+
+• Here’s the [full proposed diff](/workspace/back/.local/MLDE-666-replica-default-jpa.patch). It gives recommender one JPA persistence unit and one transaction manager, with `recommenderRoutingDataSource` routing reads to replica by default.
+
+The GYML lookup becomes a regular read-only transaction. Loading the account, its platforms, and its languages all happen in that same transaction on replica.
+
+```diff
+-    @Transactional(transactionManager = "masterTransactionManager", readOnly = true)
++    @Transactional(readOnly = true)
+     @Override
+     public GymlOnlineFeaturesDto getGymlAccountFeatures(AccId accId) {
+```
+
+For the other reads that currently go to master, the diff preserves their routing with `@UseMaster`. That includes ban and deletion filters, LFG reads, and the online-status lookup.
+
+```diff
+-    @Transactional(transactionManager = "masterTransactionManager", readOnly = true)
++    @UseMaster
++    @Transactional(readOnly = true)
+     @Override
+     public <T> List<T> filterNonBannedNotDeletedNotSubscribedAccounts(
+```
+
+The router also selects master for write transactions. `LazyConnectionDataSourceProxy` defers physical connection acquisition so the router can use the transaction’s read-only status. The route applies to the whole transaction, so a call that needs master must set `@UseMaster` at the transaction boundary. [Spring JDBC documentation](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jdbc/datasource/LazyConnectionDataSourceProxy.html)
+
+`git apply --check` passed. The patch is unapplied, and runtime routing is unverified.
+
+
+Q:
+
+› Perfect, thanks! I like it a lot. Make a note that this is our choice for future rfactoring, OK?
+
+
+A:
+
+• I’ll record the replica-default JPA design as the chosen approach for future refactoring in the MLDE-666 notes.
+
+• Recorded in [MLDE-666-011](/workspace/back/.local/MLDE-666-all_langs-gyml-online.md:301). The chosen refactor uses one JPA persistence unit and one transaction manager, with reads routed to replica by default and writes and `@UseMaster` reads routed to master.
+
+The note links to the unapplied draft patch and records that integration verification is pending.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a Markdown Q&A transcript.
