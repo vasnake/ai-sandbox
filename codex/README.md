@@ -40,3 +40,4 @@
 - [working sessions 4](./codex-sessions-04.md)
 - [working sessions 5](./codex-sessions-05.md)
 - [working sessions 6](./codex-sessions-06.md)
+- [working sessions 7](./codex-sessions-07.md)
