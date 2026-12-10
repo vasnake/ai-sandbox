@@ -2035,3 +2035,687 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation as a Markdown transcript.
+
+## 2026-12-10 airflow spark-submit
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• We paused during E2E test #3 for the batch Spark runner in `games_opensearch`.
+
+- The first Spark application reported `FINISHED/FAILED`. Airflow correctly submitted a replacement with a fresh tag.
+- The replacement hit an HDFS DataNode timeout while staging Spark libraries. The SSH command timed out without a confirmed exit status, so the runner searched YARN by tag for five minutes, then failed the task without starting a third submission. Your direct YARN check also found no record of the replacement application.
+
+The runner followed the current policy for an ambiguous submission. **The open question is whether we want to handle this kind of staging failure differently.** E2E #3 still needs a successful replacement and verification of the first application’s YARN ApplicationMaster attempt count. [E2E-03 notes](/workspace/data/.local/MLDE-667-af-spark.md:287)
+
+
+Q:
+
+› Yes, we have to clarify and tune-up our 'state machine'. But before that we need to fix tests, that suffer from hardcoded conditions. For example: '''======================================================================================================================= FAILURES =======================================================================================================================
+_________________________________________________________________________________ SparkRunnerTest.test_pyspark_submission_orders_defaults_job_options_and_runner_flags _________________________________________________________________________________
+tests/dags/test_spark_runner.py:323: in test_pyspark_submission_orders_defaults_job_options_and_runner_flags
+    self.assertEqual(
+E   AssertionError: Lists differ: ['spa[24 chars]park.executor.memory=2g', '--conf', 'spark.yar[475 chars]-07'] != ['spa[24 chars]park.yarn.maxAppAttempts=1', '--conf', 'spark.[516 chars]-07']
+E
+E   First differing element 2:
+E   'spark.executor.memory=2g'
+E   'spark.yarn.maxAppAttempts=1'
+E
+E   Second list contains 2 additional elements.
+E   First extra element 28:
+E   '--date'
+E
+E   Diff is 686 characters long. Set self.maxDiff to None to see it.
+'''
+
+
+A:
+
+• I’ll check the current runner contract and update the tests to assert option precedence and command boundaries without assuming a fixed list of defaults.
+
+• I reproduced four failures. The tests still expect built-in options to be prepended, the old SSH completion message, and YARN responses at INFO. I’ll update those assertions and tie the timing checks to their fixtures.
+
+• Fixed all four failing Spark runner tests. The PySpark test now verifies that explicit runner defaults replace the built-in options, and that shared options, job options, runner flags, and application arguments reach `spark-submit` in order. The timeout and retry tests use the configured job values, and the transport tests check the current SSH and YARN logs. [REV-27](/workspace/data/.local/MLDE-667-af-spark.md:295)
+
+All 19 targeted tests passed with the CI test dependencies. The state-machine review is still pending.
+
+
+Q:
+
+› Great, thanks! By the way, we use DEBUG level in logs but I don't see debug records in airflow UI. Where should I set debug level to see it in logs?
+
+
+A:
+
+• I’ll check the logging setting for your MWAA local runner and how it affects the task logs shown in the Airflow UI.
+
+• For your **local MWAA 2.10.3** environment, set the task log level in `images/airflow/2.10.3/run.sh` in the `amazon-mwaa-docker-images` checkout. [MWAA launch script](https://github.com/aws/amazon-mwaa-docker-images/blob/main/images/airflow/2.10.3/run.sh)
+
+```bash
+MWAA__LOGGING__AIRFLOW_TASK_LOGS_ENABLED="true"
+MWAA__LOGGING__AIRFLOW_TASK_LOG_LEVEL="DEBUG"
+```
+
+Relaunch the local environment so the containers pick up the new setting. Then open the **Log** tab for a new `run_spark_job` attempt and look for `YARN response`. Existing logs will only contain the records captured when those tasks ran.
+
+On **managed MWAA**, edit the environment’s **CloudWatch logging** settings and set **Task logs** to `DEBUG`. [AWS logging guide](https://docs.aws.amazon.com/mwaa/latest/userguide/monitoring-airflow.html)
+
+I recorded both settings in [OBS-03](/workspace/data/.local/MLDE-667-af-spark.md:299).
+
+
+Q:
+
+› Super, it works, thanks.
+
+
+A:
+
+• Glad it works. We can now see the YARN responses in the next E2E run.
+
+
+Q:
+
+› Not yet. We need to tune-up spark-job state machine. I think you agree with me that implementation of a runner is basically a loop on a state, controlled by timeouts?
+
+
+A:
+
+• Yes. I’d describe it as a loop over **persisted attempt state**. Each time Airflow wakes the task, the runner loads that state, checks YARN when needed, and decides whether to wait, cancel, submit a replacement, or finish. Airflow deferral schedules the next iteration without holding a worker slot.
+
+**YARN reports drive the normal transitions. Deadlines govern how long the runner waits when a transition hasn’t happened.** The lookup deadline limits how long we wait for a submission to become visible. The execution deadline starts when we first observe `RUNNING`. The attempt limit caps how many fresh applications we can submit.
+
+E2E #3 exposed a transition worth reviewing first. After SSH returned no exit status and YARN stayed empty through the lookup deadline, the runner failed the task. The policy question is **what evidence is enough to move from “submission outcome unknown” to “safe to retry”?**
+
+
+Q:
+
+› I think, first we could update submission timeout, what it is now, 120 seconds? Our test show that is not enough, let it be 5 minutes. Next problem: if submission return 'not success' we are using lookup time for checking if yarn accepted the job, by tag, right? Let it be another 5 minutes. By the way, those constants should be collected in one place and documented clearly. OK, if yarn still can't find job by tag we could assume that job is failed to start, and try next attempt. Can you see any problems with this logic?
+
+
+A:
+
+• I’ll check when the two timers start and how the runner handles an empty YARN lookup versus a failed request.
+
+• The lookup clock currently starts before SSH, so raising the command timeout alone would let submission use up the lookup window. I’ll make the two five-minute windows sequential and keep the ambiguous-submission retry rule as a separate decision.
+
+• I changed the runner to give `spark-submit` **five minutes**, then start a separate **five-minute YARN lookup window** when the launcher returns. The runner looks up the application by ID if Spark reported one, or by tag otherwise. Previously, lookup time started before SSH, so a slow submission could use up the entire lookup window. Both defaults are documented together. [Timeout definitions](/workspace/data/airflow/dags/extentions/spark/timeouts.py) · [TIME-02](/workspace/data/.local/MLDE-667-af-spark.md:303)
+
+The remaining trade-off is duplicate writes. A successful YARN query with zero matches means the application wasn’t visible at that moment. If it appears after the cutoff, it could run alongside the replacement and write the same partition. A YARN request error gives us even less evidence.
+
+If we accept that risk, I’d retry an ambiguous submission only when **Spark reported no application ID and a successful final tag lookup returned zero matches**. A match means we should track the existing application. A request error should leave the outcome unresolved. I left the retry rule unchanged for now.
+
+All 20 targeted tests passed, including a simulated slow submission that still gets the full lookup window.
+
+
+Q:
+
+› Yes, I agree with 'retry an ambiguous submission only when Spark reported no application ID and a successful final tag lookup returned zero matches'.
+
+
+A:
+
+• I’ll add that rule and test the cutoff cases for an empty tag lookup, an existing application, and an unavailable ResourceManager.
+
+• Implemented the agreed rule. At the lookup deadline, the runner can start a fresh Spark attempt if submission failed or was ambiguous, Spark reported no application ID, and the final YARN tag lookup succeeded with zero matches. The replacement uses a fresh tag and counts toward `max_attempts`.
+
+If the final lookup finds an application, the runner tracks it even if the response arrives after the deadline. A failed or invalid lookup leaves the outcome unresolved and prevents a replacement.
+
+All 23 Spark runner tests passed. I recorded the rule and updated E2E scenario #7 in [REC-01](/workspace/data/.local/MLDE-667-af-spark.md:307). Live E2E verification is pending.
+
+
+Q:
+
+› Lets consider this idea: what if we use one unique tag per job, not per attempt? In that case we can check (by tag) on each loop iteration that we have one or less spark apps in yarn? If we find more that one app, we could kill all of them and make another attempt? Is that a bad idea?
+
+
+A:
+
+• I’ll check how YARN lists applications by tag and how a shared tag would affect recovery and duplicate detection.
+
+• A shared tag is a good way to **detect** overlapping attempts. I’d keep both tags. Give each job execution one tag that survives retries and deferrals, and keep a unique tag per submission so we can recover the exact attempt after losing the SSH response. Spark supports multiple YARN tags. [Spark on YARN](https://dist.apache.org/repos/dist/release/spark/docs/3.5.5/running-on-yarn.html)
+
+I’d check the shared tag **before submitting a replacement**. Count only nonterminal applications, including queued ones. Otherwise, a completed first attempt and a running second attempt would look like a duplicate. Checking on every poll could catch a late arrival, but the lookup and submission are separate operations, so polling can’t guarantee that two apps never overlap. [YARN applications API](https://hadoop.apache.org/docs/r3.4.1/hadoop-yarn/hadoop-yarn-site/ResourceManagerRest.html#Cluster_Applications_API)
+
+If we find two active apps, I’d report both IDs and stop automatic resubmission. Killing both could interrupt the healthy attempt, and any writes already made would remain. Automated cleanup would need a rule for choosing which app to keep and confirming the other has stopped.
+
+I recorded the proposal in [REC-02](/workspace/data/.local/MLDE-667-af-spark.md:313).
+
+
+Q:
+
+› Counting nonterminal apps is a good catch, thanks. And I think we should count them during whole lifecycle, not only during submission and lookup. And my idea is really simple: we submit new attempt only if yarn reports 0 nonterminal apps by app tag; we detect an error if yarn reports more than 1 nonterminal apps by app tag, on any stage of a lifecycle. I agree that killing 'all of them' is not a good idea, we should report an unrecoverable error with clear message and running apps identification, probably. In that case we don't need an attempt tag, why should we?
+
+
+A:
+
+• I’ll add the lifecycle-wide check to the design notes and pin down what a shared tag can tell us when SSH loses the application ID.
+
+• I agree with the guard. On every lifecycle poll, count nonterminal applications under the job execution tag, and check again just before submitting. **Zero** permits a new attempt, **one** blocks submission, and **more than one** fails the task immediately with the matching application IDs and states.
+
+I’d keep the attempt tag for one case we’ve already seen in E2E: SSH returns without an application ID. Suppose attempt 1 failed, then attempt 2 was accepted and finished before the first successful lookup. The shared tag returns two terminal applications and zero active ones. The attempt tag tells us whether attempt 2 succeeded, failed, or never appeared in YARN. That distinction determines whether to finish the task or spend another attempt.
+
+The shared tag answers **“Is anything still active for this job execution?”** The attempt tag answers **“What happened to the submission I just made?”** I recorded both roles in [REC-02](/workspace/data/.local/MLDE-667-af-spark.md:313).
+
+
+Q:
+
+› In case attempt finish before lookup, which is not impossible but highly improbable, we can check app status. What we need, at the end of a day, is a job that finished with success. Attempt tag is still not necessary I think
+
+
+A:
+
+• I’ll capture the shared-tag design and check how it interacts with the existing execution timeout.
+
+• Agreed. If success belongs to the **job execution as a whole**, one tag per execution is enough. A lookup can find a `FINISHED/SUCCEEDED` application even if SSH lost its ID and it completed before the first poll. Airflow can still count submissions to enforce `max_attempts`.
+
+I’d evaluate each lookup in this order:
+
+1. **More than one nonterminal app:** fail immediately and report their IDs and states.
+2. **One nonterminal app:** monitor it. Wait for it to terminate before declaring success or submitting again.
+3. **Zero nonterminal apps:** check the terminal reports for a qualifying success before considering a replacement.
+
+The open policy choice is what qualifies as success. Today, the runner treats an app that finishes after its execution deadline as timed out, even if YARN reports `SUCCEEDED`. I’d preserve that behavior and keep the deadline tied to the application ID. That still works with a single tag. [REC-02](/workspace/data/.local/MLDE-667-af-spark.md:313)
+
+
+Q:
+
+› Agree, attempt deadline is not a hard requirement but a tool for detect hanging spark job. I can say it again: our final goal is to get successfuly finished spark app inside a predictable time window
+
+
+A:
+
+• I’ll record the distinction between the timeout that triggers cancellation and the time window for the whole job.
+
+• Agreed. The **attempt deadline tells us when to request cancellation**. If YARN reports `FINISHED/SUCCEEDED` before cancellation takes effect and within the outer time window, we can accept the result. If YARN reports `KILLED` or `FAILED`, we can use the next attempt once the shared-tag check shows zero active apps.
+
+For `games_opensearch`, the existing 60-minute DAG timeout is the outer window, and upstream tasks use part of it. `attempt_timeout × max_attempts` alone can’t predict wall-clock time because submission, lookup, queueing, and cancellation also take time.
+
+I recorded the distinction in [REC-03](/workspace/data/.local/MLDE-667-af-spark.md:321).
+
+
+Q:
+
+› Well, we can calculate the 'worth case scenario' time window for given parameters?
+
+
+A:
+
+• We can calculate the **budget for the phases we time**, but we can’t derive a hard worst-case runtime from the current job parameters alone.
+
+| Timed phase | Per attempt | Up to 3 attempts |
+|---|---:|---:|
+| `spark-submit` | 5 min | 15 min |
+| YARN lookup | 5 min | 15 min |
+| Spark execution before cancellation is requested | 10 min | 30 min |
+| **Total** | **20 min** | **60 min** |
+
+That leaves out YARN queueing, cancellation confirmation, and delays between polls or retries. In particular, a job can stay `ACCEPTED` without starting its execution clock.
+
+For `games_opensearch`, the **60-minute DAG timeout** is the outer budget, and upstream work already spends some of it. So three attempts are allowed, but the DAG may run out of time before all three get their full budgets. The timeout ends the Airflow run and triggers cleanup. YARN may take longer to confirm that the application has stopped.
+
+
+Q:
+
+› Well, I can't see a better solution without overcomlicating it, do you?
+
+
+A:
+
+• I’d keep it simple. Use the existing DAG timeout for the wall-clock budget, the Spark execution timeout to detect a stalled attempt, and `max_attempts` to cap resubmissions. Let YARN handle queueing. The attempt count is a ceiling, so some runs will have time for fewer attempts.
+
+The shared-tag guard gives us one clear rule throughout the lifecycle. Monitor one active app, fail with IDs and states if there’s more than one, and consider a replacement only when there are zero active apps and no successful result. I don’t see enough benefit in adding separate queue or cancellation timers for the pilot.
+
+
+Q:
+
+› Yes, exactly. One other thing: if we agree that what we have here is a 'state machine', I think we should implement it as a state machine, with proper state definitions and clear state transitions. With proper isolation and concern separation it could produce a piece of good engineering and be comprehencible, readable, maintainable, as well as modifiable and extendable. Don't you think?
+
+
+A:
+
+• I’ll capture a concrete state model in the design notes so we can review the transitions before changing the runner.
+
+• Yes. I’d make the phases explicit and put the transition rules in one place. Today, you have to infer the phase from a combination of the application ID, deadline, timeout flag, and outcome.
+
+| Phase | Main transition |
+|---|---|
+| **Ready to submit** | Submit only after YARN reports zero active apps and there’s no successful result for the job execution. |
+| **Looking up** | Reconcile the submission by its shared tag. Follow a visible app, accept a terminal success, or apply the retry rule at the cutoff. |
+| **Monitoring** | Start the execution clock on the first `RUNNING` report. A terminal result advances the job. A deadline triggers cancellation. |
+| **Cancelling** | Wait for a terminal YARN result before considering a replacement. A success that wins the race against cancellation can still satisfy the job. |
+| **Succeeded / Failed** | Persist the final result so a resumed task can report it. |
+
+The transition logic should take the saved state, an observation, and the current time, then return the next state and action. The Airflow operator handles XCom, deferral, SSH, and YARN calls. For example, it persists the outstanding submission **before** invoking SSH so a resumed worker can reconcile it safely.
+
+A small enum and a transition function should be enough. That gives us a way to test cases like a successful app discovered after a lost SSH response without running Airflow or mocking an entire polling loop. I recorded the design in [REC-04](/workspace/data/.local/MLDE-667-af-spark.md:327).
+
+
+Q:
+
+› Probably we should wrap it in class, for namespace benefits?
+
+
+A:
+
+• I’ll add the class boundary to the design notes.
+
+• Yes. A small `SparkJobStateMachine` class gives the transition rules and fixed policy settings a clear home. I’d give it one public method, `advance(state, observation, now)`, that returns the updated state and the action to take.
+
+Keep the job state in a separate serializable dataclass. The Airflow operator loads it from XCom, calls `advance`, saves the result, and performs the action. That keeps the class easy to test and lets a different worker resume from the same state after deferral. [REC-04](/workspace/data/.local/MLDE-667-af-spark.md:327)
+
+
+Q:
+
+› Perfect! Don't forget about logging transition reasons before each transition. And documenting intentions in state machine would be nice
+
+
+A:
+
+• I’ll add the transition logging and documentation requirements to REC-04.
+
+• Added both requirements to [REC-04](/workspace/data/.local/MLDE-667-af-spark.md:327). Before each state change, the operator will log the old state, new state, reason, execution tag, and relevant YARN application IDs at INFO. Polls that stay in the same state won’t repeat the transition log.
+
+The state machine docstring will explain the lifecycle and why the ordering matters, especially checking for success before resubmitting and waiting for YARN to confirm a terminal state after requesting cancellation.
+
+
+Q:
+
+› Yes, exactly. Along with limitations and possible corner cases. I think we are ready to refactor our solution, don't we?
+
+
+A:
+
+• Yes. I’ll implement the state machine, wire it into the Airflow operator, and test the shared-tag guard, worker recovery, and cancellation races.
+
+• The runner now uses one tag across attempts and checks it on every poll. I’m verifying that duplicate detection prevents both resubmission and automatic cleanup, and that a success can still complete the job when it arrives during cancellation.
+
+• Refactored the batch Spark runner into an explicit `SparkJobStateMachine`. It decides the next state and action. The Airflow operator handles SSH, YARN, XCom, and deferral, and logs each transition with its reason before saving the new state or acting on it. [State machine](/workspace/data/airflow/dags/extentions/spark/state_machine.py:65) · [Transition logging](/workspace/data/airflow/dags/extentions/spark/runner.py:230)
+
+Each job execution uses one YARN tag across attempts. The runner checks it before submitting and on every lifecycle poll. Two active apps fail the task with both IDs and states and disable automatic cancellation. With zero active apps, the runner checks for a successful result before retrying. A success that wins the race against cancellation can still complete the job while the DAG run is active.
+
+The notes cover the limits, including the gap between checking YARN and submitting, and how already-deferred tasks resume using their last saved tag. [REC-04](/workspace/data/.local/MLDE-667-af-spark.md:327)
+
+All 30 Spark runner tests passed, and `games_opensearch` parsed and serialized. The broader DAG tests had 99 passes and five setup errors because Docker is unavailable here. Live E2E verification is pending.
+
+
+Q:
+
+› Great! Should we update E2E tests cases?
+
+
+A:
+
+• Yes. I’ll update the E2E plan for shared tags, transition logs, and the new overlap and cancellation behavior.
+
+• Yes. I updated the [E2E plan](/workspace/data/.local/MLDE-667-af-spark.md:248) from eight runs to ten.
+
+- **New #9:** Introduce a second active app under the same execution tag during monitoring. Verify that the task fails with both application IDs and states, without submitting a replacement or killing either app.
+- **New #10:** Let Spark finish while cancellation is pending. Verify `cancelling -> succeeded` and exactly one submission.
+- **Updated existing cases:** Verify that retries share one tag, that recovery can find a success even when SSH never returns the application ID, and that transition reasons are logged before submit or kill requests.
+
+The [probe setup notes](/workspace/data/.local/MLDE-667-af-spark.md:275) describe how to reproduce both new cases. Live runs are pending.
+
+
+Q:
+
+› Good. Tests are green: '''airflow$ uv run --locked --dev --with-requirements tests/requirements-test.txt python -B -m pytest -x -svv --tb=short --disable-warnings --log-cli-level=WARNING
+=========================================================================================================== 151 passed, 9 warnings in 47.86s '''
+
+
+A:
+
+• I’ll record the full-suite result in the task notes.
+
+• Recorded the full Airflow suite result in [VAL-02](/workspace/data/.local/MLDE-667-af-spark.md:349). **151 passed, 9 warnings in 47.86 seconds.** The updated live E2E cases are still pending.
+
+
+Q:
+
+› About the notes, in the beginning of the file we should add the list of used abbreviations (like ATT-?? or REV-??) with definitions
+
+
+A:
+
+• I’ll add a legend near the top of the notes with a definition for each ID prefix.
+
+• Added a [section ID legend](/workspace/data/.local/MLDE-667-af-spark.md:9) near the top of the notes. It defines all 17 prefixes, including `ATT` for Spark submission defaults and YARN application attempts, and `REV` for code review findings and follow-up changes. All existing IDs were preserved.
+
+
+Q:
+
+› Perfect! Now I will reviewe and test our solution. I'll get back to you with results
+
+
+A:
+
+• Sounds good. I’ll pick up from your review and test results when you’re back.
+
+
+Q:
+
+› I don't undersand, in this (state machine) code: '''        # previously tracked app
+        tracked = next((app for app in apps if app.id == state.app_id), None)
+
+        if active:
+            if (
+                state.phase != Phase.READY
+                and state.app_id is not None
+                and tracked is None
+            ):
+                # Have active app but not one we're tracking.
+                # Another app may be an older attempt that appeared late.
+                # Keep the known ID until its outcome is visible under the same tag.
+                if state.phase != Phase.LOOKING_UP or (
+                    state.lookup_deadline is not None and now >= state.lookup_deadline
+                ):
+                    # we're not waiting after spark-submit, or we're hitting lookup deadline
+                    return self._fail(
+                        state,
+                        f"YARN application {state.app_id} is missing while "
+                        f"{active[0].id} ({active[0].state}) is active for tag {state.tag}",
+                        application_ids=(state.app_id, active[0].id),
+                        cleanup_allowed=False,
+                    )
+''' we are failing the job or just attempt?
+
+
+A:
+
+• It fails the **whole Airflow Spark task**. `_fail()` puts the state machine in `Phase.FAILED`, and the operator raises `AirflowFailException`. The runner won’t start another Spark attempt, and `cleanup_allowed=False` leaves the visible application alone.
+
+The branch means: “We know the ID of the app we submitted, but YARN shows a different active app under the same execution tag.” During lookup, the runner waits until the lookup deadline for the known ID to appear. Once it’s monitoring or cancelling, the same mismatch fails immediately. The reason is that the runner can neither confirm what happened to the known app nor safely assume the visible app is its replacement.
+
+
+Q:
+
+› I think we can safely assume that visible app is its replacement. I think we should issue a working and continue tracking the active app. Until we see more than one app -- we're good. Am I wrong?
+
+
+A:
+
+• I’ll check the current branch and update it to warn and track the sole active app under the execution tag. The duplicate guard will still fail if a later poll sees two active apps.
+
+• I agree. The shared tag identifies the job execution, so the runner can follow the **only active app YARN reports** without knowing which submission produced it.
+
+I updated the runner to warn with both application IDs and the execution tag, then track the visible app with its own execution deadline. This uses no additional submission attempt. If a later poll sees both apps active, the task still fails and reports both. The check can only detect overlap while the task is polling.
+
+All 32 Spark runner tests passed. [REV-28](/workspace/data/.local/MLDE-667-af-spark.md:384)
+
+
+Q:
+
+› By the way, we need documentation for enums 'Phase' and 'Action'. It's inconvenient when in IDE I can't see meaning of enum value in tooltip.
+
+
+A:
+
+• I’ll add a description beside each enum member so its meaning is available where you use it in the IDE.
+
+• Added a short docstring beside each of the 11 `Phase` and `Action` members so IDEs can show the meaning on hover. I verified that every member is documented and that syntax and formatting checks pass. Hover display depends on the IDE’s Python tooling. [Enums](/workspace/data/airflow/dags/extentions/spark/state_machine.py:9) · [Pylance hover documentation](https://github.com/microsoft/pylance-release/blob/main/docs/howto/docstring-resolution-order.md)
+
+
+Q:
+
+› I don't understand, in runner code: '''                case Action.CANCEL:
+                    assert state.app_id is not None
+                    try:
+                        yarn.kill_application_by_id(state.app_id)
+                    except requests.RequestException as error:
+                        observation = self._request_error(error)
+                        if observation.permanent_error:
+                            transition = machine.advance(
+                                state, observation, timezone.utcnow().timestamp()
+                            )
+                            self._record_transition(ti, state, transition)
+                            raise AirflowFailException(transition.reason) from error
+                    self._defer_until_next_poll()
+''' we deferring with what state? I don't see the state change here. We're sending signal to kill to yarn, and then what? Explain please
+
+
+A:
+
+• We defer in **`Phase.CANCELLING`**. The state change happens just before this `match` block. When the machine sees that the execution deadline has passed, it returns a transition to `CANCELLING` with `Action.CANCEL`. The runner logs and saves that state to XCom before sending the kill request.
+
+Sending the request doesn’t confirm that the app has stopped. On the next poll, the runner reloads `CANCELLING` and checks YARN:
+
+- **The app is still active:** send the kill request again and defer.
+- **YARN reports `KILLED` or `FAILED`:** consider a replacement, subject to the attempt limit and the shared-tag check.
+- **YARN reports `FINISHED/SUCCEEDED`:** accept the result if the DAG run is still active. The app finished before cancellation took effect.
+
+The exception block handles the **kill request itself**. A transient error leaves the saved phase as `CANCELLING` and defers. A permanent error records `FAILED` and ends the Airflow task.
+
+
+Q:
+
+› OK, I think I've got it, thanks
+
+
+A:
+
+• You’re welcome.
+
+
+Q:
+
+› Another one not clear for me, code: '''
+                case Action.WAIT:
+                    deadline = (
+                        state.lookup_deadline
+                        if state.phase == Phase.LOOKING_UP
+                        else (
+                            state.exec_deadline
+                            if state.phase == Phase.MONITORING
+                               and observation.error is None
+                            else None
+                        )
+                    )''', what is the meaning on None for deadline here?
+
+
+A:
+
+• `None` means **wake up after the normal `poll_interval`**. This variable only controls when Airflow schedules the next poll. It doesn’t clear any deadline stored in the job state.
+
+When a deadline is present, the runner wakes at whichever comes first: the regular poll time or that deadline. While a Spark app is queued, its execution deadline hasn’t started, so the runner polls normally. If a YARN request fails during monitoring, the runner also polls normally. That avoids an immediate retry loop if the saved execution deadline has already passed and YARN is still unreachable.
+
+
+Q:
+
+› OK, got it.
+
+
+A:
+
+• Got it.
+
+
+Q:
+
+› Explain please, why is this 'permanent?: '''        permanent = (
+            response is not None
+            and 400 <= response.status_code < 500
+            and response.status_code not in {408, 429}
+        )
+'''
+
+
+A:
+
+• `permanent` means **the runner treats this request failure as a reason to fail the Airflow task immediately**. It’s a retry policy. For errors like `400` (bad request) or `403` (forbidden), polling again with the same request and credentials is unlikely to help.
+
+The two exceptions are `408` (request timeout) and `429` (rate limited). Both can clear on a later poll. Connection failures with no HTTP response and `5xx` responses also go through the transient-error path.
+
+So `permanent` is a shorthand for “fail immediately under our policy.” Some `4xx` errors can be temporary in context. For example, a `404` during application discovery could mean the app hasn’t become visible yet.
+
+
+Q:
+
+› So, 404 should be an exception?
+
+
+A:
+
+• I’ll check which YARN requests can return `404` and what it means for each one.
+
+• Yes, for a `404` on a specific application. The meaning depends on the endpoint.
+
+- **Get by application ID:** Already handled. `get_application_by_id()` returns `None` when YARN doesn’t know the ID. [YARN 404 example](https://hadoop.apache.org/docs/r3.4.1/hadoop-yarn/hadoop-yarn-site/WebServicesIntro.html#JSON_response_with_Error_response)
+- **List by tag:** Keep `404` as an error. A successful response with zero matches is what can authorize a replacement.
+- **Kill by application ID:** I’d handle `404` by polling by tag again. The app may have disappeared between the status check and the kill request. A `404` alone doesn’t confirm that the app was killed or that it’s safe to submit another one. [YARN application state API](https://hadoop.apache.org/docs/r3.4.1/hadoop-yarn/hadoop-yarn-site/ResourceManagerRest.html#Cluster_Application_State_API)
+
+So I’d handle it in the cancellation path and leave the general `4xx` rule as it is.
+
+
+Q:
+
+› OK, I finished review. Code is OK but not perfect. I think state machine could be implemented a bit simpler and clear. But unfortunately, we have no time for another round of refactoring.
+
+
+A:
+
+• I’ll note that the review is complete and the state-machine simplification is deferred.
+
+• Recorded the review as complete and the simplification as deferred in [REV-29](/workspace/data/.local/MLDE-667-af-spark.md:388). The next step is to run the updated E2E cases against the reviewed implementation.
+
+
+Q:
+
+› oops, it seems I broke something: '''FAILURES =======================================================================================================================
+____________________________________________________________________________________ SparkRunnerTest.test_ambiguous_submission_retries_after_final_empty_tag_lookup ____________________________________________________________________________________
+tests/dags/test_spark_runner.py:354: in test_ambiguous_submission_retries_after_final_empty_tag_lookup
+    self.rm.list_applications.assert_called_once_with(tag)
+/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py:950: in assert_called_once_with
+    raise AssertionError(msg)
+E   AssertionError: Expected 'list_applications' to be called once. Called 0 times.
+'''
+
+
+A:
+
+• I’ll check whether the test is mocking the current YARN method or whether the runner is skipping the final lookup.
+
+• Fixed. The runner was making the final lookup through `list_applications_by_tag()`, while the test was watching the old `list_applications()` mock. I updated the tests for all three renamed YARN methods and added `autospec=True` so stale mock names fail immediately.
+
+All 32 Spark runner tests passed. No production code changes were needed. [REV-30](/workspace/data/.local/MLDE-667-af-spark.md)
+
+
+Q:
+
+› OK, tomorrow I will run E2E tests, and we should wrap it up. Today was deadline for this task.
+
+
+A:
+
+• Understood. The review is complete and all 32 targeted tests pass. Live E2E is the remaining verification. When you have tomorrow’s results, we’ll record them and wrap up MLDE-667.
+
+
+Q:
+
+› unit testa are green: '''
+airflow$ uv run --locked --dev --with-requirements tests/requirements-test.txt python -B -m pytest -x -svv --tb=short --disable-warnings --log-cli-level=WARNING
+...
+======== 153 passed, 9 warnings in 46.95s
+'''
+
+
+A:
+
+• I’ll add this latest full-suite result to the task notes.
+
+• Recorded in [VAL-03](/workspace/data/.local/MLDE-667-af-spark.md:396). The full Airflow suite passed **153 tests** in 46.95 seconds, with 9 warnings. Live E2E is the remaining verification.
+
+
+Q:
+
+› OK, we need gitlab merge-request description
+
+
+A:
+
+• I’ll use the gitlab-mr-description skill to draft the Russian MR description from the branch diff and the recorded test results.
+
+• The branch still contains two E2E-only changes that matter for merge review. The pilot uses a personal S3 JAR and bypasses its downstream tasks, and the shared Scala helper has Parquet writes disabled. I’ll flag those explicitly in the MR description.
+
+• **Целевая ветка:** `develop`
+**Заголовок MR:** `MLDE-667: прямой запуск batch Spark-приложений из Airflow`
+
+**Перед слиянием:** в ветке остались отладочный JAR из личного S3-бакета, отключённые задачи ожидания данных и обновления OpenSearch, а также закомментированная запись Parquet в общем `SparkApp.write`. Последнее затрагивает и другие ETL-джобы, которые используют этот метод. [DAG](/workspace/data/airflow/dags/batch/games/games_opensearch.py:28) · [SparkApp.scala](/workspace/data/etl/src/main/scala/com/gameram/SparkApp.scala:57)
+
+### Краткое описание
+
+```markdown
+MLDE-667 переводит запуск `GameRegionCounts` в `games_opensearch` с EMR Steps на прямой `spark-submit` по SSH в режиме YARN cluster. Новый раннер сохраняет состояние в XCom, отслеживает приложения через YARN и управляет отменой и повторными запусками. Полный набор тестов Airflow прошёл: 153 теста, 9 предупреждений. Перед слиянием нужно убрать отладочную изоляцию DAG, восстановить запись Parquet в `SparkApp.write` и завершить E2E-проверку.
+```
+
+### Оптимальное описание
+
+```markdown
+## Цель
+
+Перевести batch Spark-задачу `GameRegionCounts` в DAG `games_opensearch` с EMR Steps на прямой `spark-submit` по SSH в режиме YARN cluster.
+
+## Изменения
+
+- Добавлен `YarnClusterSparkRunner` для Scala и PySpark. Раннер сохраняет состояние в XCom и освобождает воркер Airflow между опросами YARN.
+- Для всех попыток одного запуска используется общий YARN-тег. Раннер восстанавливает состояние по тегу после потери SSH-ответа и завершает задачу с идентификаторами приложений, если одновременно видит несколько активных приложений.
+- Для `GameRegionCounts` настроено до трёх отправок. Таймер выполнения на 10 минут запускается при первом наблюдении `RUNNING`. По истечении таймера раннер запрашивает отмену и ждёт конечного статуса перед повторной отправкой.
+- DAG определяет приватный IP головного узла EMR по `CLUSTER_ID` и подключается через `BATCH_EMR_SSH_CONNECTION`.
+
+## Перед слиянием
+
+- Вернуть штатный `BATCH_JAR_PATH`, ожидание файлов в S3 и обновление OpenSearch.
+- Восстановить запись Parquet в общем `SparkApp.write`, который используют и другие ETL-джобы.
+- Проверить `elasticmapreduce:ListInstances` для роли MWAA, доступ по SSH и доступ к YARN ResourceManager.
+
+Полный набор тестов Airflow прошёл: 153 теста, 9 предупреждений, 46,95 с. E2E на MWAA и EMR предстоит завершить.
+```
+
+### Полное описание
+
+```markdown
+## Цель
+
+Перевести запуск `GameRegionCounts` в DAG `games_opensearch` на прямой `spark-submit` по SSH. Airflow управляет жизненным циклом batch-приложения, а YARN выделяет ресурсы и планирует выполнение.
+
+## Добавлено
+
+- `YarnClusterSparkRunner` и типизированные описания `ScalaSparkJob` и `PySparkJob`. Общие параметры `spark-submit` можно задать при создании раннера, а параметры конкретной задачи — в её описании.
+- Машина состояний для отправки, поиска приложения, мониторинга, отмены и завершения. Состояние хранится в XCom отдельной задачи внутри TaskGroup. Переходы протоколируются с причиной, тегом и известными идентификаторами приложений.
+- Общий YARN-тег для всех попыток одного запуска. Раннер проверяет его перед отправкой и при каждом опросе. Если видит несколько активных приложений, завершает задачу с их идентификаторами и статусами, оставляя приложения для диагностики.
+- Тесты переходов, восстановления после потери SSH-ответа, повторной отправки и отмены.
+
+## Удалено
+
+- Из пути запуска `GameRegionCounts` удалена связка `EmrAddStepsOperator` и `WatchEmrStepSensor`.
+
+## Изменено
+
+- В `games_opensearch` добавлено определение приватного IP головного узла EMR по `CLUSTER_ID`. Для SSH используется `BATCH_EMR_SSH_CONNECTION`.
+- Для пилота задано до трёх отправок. По умолчанию команда `spark-submit` ограничена пятью минутами, затем у раннера есть отдельные пять минут на поиск приложения. Таймер выполнения на 10 минут начинается при первом наблюдении `RUNNING`. У DAG есть общий тайм-аут 60 минут, включая ожидание upstream-задач.
+- Для `spark.yarn.maxAppAttempts` задано переопределяемое значение по умолчанию `1`. Повторными отправками приложений управляет раннер.
+- Правило `.airflowignore` исключает `extentions/` из поиска DAG, а в README добавлена команда запуска тестов Airflow.
+
+## Перед слиянием
+
+- Вернуть штатный `BATCH_JAR_PATH` вместо JAR из личного S3-бакета. Подключить обратно ожидание файлов в S3 и обновление OpenSearch.
+- Восстановить запись Parquet в `SparkApp.write`. Этот общий метод используется за пределами `GameRegionCounts`.
+- Проверить право `elasticmapreduce:ListInstances` у роли MWAA, доступ к головному узлу EMR по SSH и доступ к YARN ResourceManager для чтения статусов и отмены приложений.
+
+## Проверка
+
+- Полный набор тестов Airflow: 153 прошли, 9 предупреждений, 46,95 с.
+- Предстоит завершить E2E на MWAA и EMR, включая повторную отправку после сбоя, восстановление по тегу, обнаружение дубликатов, отмену и прохождение цепочки S3 → OpenSearch.
+```
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a Markdown transcript.
