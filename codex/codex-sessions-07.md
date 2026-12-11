@@ -2719,3 +2719,6189 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation as a Markdown transcript.
+
+## 2026-12-11 airflow spark-submit
+
+Q:
+
+› Hi, while testing airflow subproject, I found this: '''live log call ---------------------------------------------------------------------------------------------------------------------
+2026-12-11 11:11:04 WARNING :warning: adjoe_reports: 3 rows of the user ad data report for 2026-11-09 are skipped, their external_user_id is not an account id
+[2026-12-11T11:11:04.463+0200] {adjoe_reports__daily.py:253} ERROR - Failed to send a Slack warning about skipped rows
+Traceback (most recent call last):
+  File "/home/vlk/data/gitlab/gameram/data/airflow/dags/dwh/adjoe_reports__daily.py", line 251, in notify_skipped_rows
+    send_slack_message(message)
+  File "/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py", line 1124, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py", line 1128, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py", line 1183, in _execute_mock_call
+    raise effect
+RuntimeError: down
+2026-12-11 11:11:04 ERROR Failed to send a Slack warning about skipped rows
+Traceback (most recent call last):
+  File "/home/vlk/data/gitlab/gameram/data/airflow/dags/dwh/adjoe_reports__daily.py", line 251, in notify_skipped_rows
+    send_slack_message(message)
+  File "/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py", line 1124, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py", line 1128, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/vlk/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/unittest/mock.py", line 1183, in _execute_mock_call
+    raise effect
+RuntimeError: down
+PASSED
+tests/dags/test_adjoe_reports.py::test_load_revenue_puts_raw_report_and_reloads_day PASSED
+tests/dags/test_adjoe_reports.py::test_load_revenue_keeps_day_without_revenue [2026-12-11T11:11:04.467+0200] {adjoe_reports__daily.py:298} WARNING - adjoe has no revenue for 2026-11-09, the loaded day is kept
+
+-------------------------------------------------------------------------------------------------------------------- live log call
+'''. How bad is it?
+
+
+A:
+
+• I’ll check the Adjoe tests and the code paths behind both warnings to see what the log actually indicates.
+
+• This is expected test output. The Slack failure test deliberately makes `send_slack_message()` raise `RuntimeError("down")`. The DAG code catches it and logs the traceback. `PASSED` confirms that the exception didn’t escape, and the test never contacted Slack. The two tracebacks show the same simulated exception. [Slack failure test](/workspace/data/airflow/tests/dags/test_adjoe_reports.py:193)
+
+The revenue warning is also expected. That test supplies an empty report (`[]`) and verifies that the loader leaves the existing day’s data in place. [Empty revenue test](/workspace/data/airflow/tests/dags/test_adjoe_reports.py:214)
+
+
+Q:
+
+› OK, thanks. Though it looks scary in logs.
+
+
+A:
+
+• It does look like a real outage at a glance. In this run, `RuntimeError: down` was injected by the test, and the `PASSED` line confirms Airflow handled it as expected.
+
+
+Q:
+
+› OK, lets continue with our MLDE-667 task.
+
+
+A:
+
+• I’ll check the branch and E2E notes to see what’s ready for verification and what still needs to change before merge.
+
+• The branch is still in runner-only debug mode. I’ll restore the normal JAR path, Parquet writes, and the S3-to-OpenSearch chain locally so the full pilot is ready to verify.
+
+
+Q:
+
+› stop
+
+
+A:
+
+• Stopped. I inspected the branch and notes. No files were changed, and nothing was deployed.
+
+
+Q:
+
+› I'm not asking you to make changes. I'm not finished with E2E tests yet.
+
+
+A:
+
+• Understood. I’ll leave the branch and test setup as they are while you finish E2E. No files were changed.
+
+
+Q:
+
+› But I need you to check code formatting for files that changed in our merge-request.
+
+
+A:
+
+• I’ll check formatting on the files changed against `develop` and report any issues without editing them.
+
+• Checked the files changed in the MR against `develop`. **One file needs formatting:** Black flagged indentation in the polling condition and line wrapping in `_record_transition` and the SSH warning. The other nine Python files passed. [runner.py](/workspace/data/airflow/dags/extentions/spark/runner.py:303)
+
+`SparkApp.scala` passed Scalafmt 2.7.5, and `git diff --check` passed for the full MR. The working tree is clean.
+
+
+Q:
+
+› OK, let black fix formatting
+
+
+A:
+
+• I’ll run Black on `runner.py`, then recheck all Python files changed in the MR.
+
+• Black reformatted `runner.py`. I’ll recheck the full MR file list and verify the edit preserves the Python syntax tree.
+
+• Black reformatted [runner.py](/workspace/data/airflow/dags/extentions/spark/runner.py). All 10 Python files in the MR now pass Black, and the runner’s syntax tree is identical. The change is local and uncommitted.
+
+
+Q:
+
+› Great! I'll be back with E2E test results
+
+
+A:
+
+• Sounds good. We’ll pick up with the E2E results when you’re back.
+
+
+Q:
+
+› While I'm working on tests, help me with little refactoring, please
+
+
+A:
+
+• Sure. Which file or function would you like to refactor? Paste the snippet or point me to it, and I’ll keep the change small and preserve the behavior you’re testing.
+
+
+Q:
+
+› We have two functions: 'def resolve_emr_primary_ip(cluster_id: str) -> str:', 'def resolve_master_hostname(cluster_id: str) -> str:' in two different dags. I think we should move them to our new 'spark' extension, to 'emr' module.
+
+
+A:
+
+• I’ll compare the two discovery tasks, then move them to `extentions.spark.emr` while preserving their task IDs and lookup behavior.
+
+• Moved `resolve_emr_primary_ip` and `resolve_master_hostname` to [extentions.spark.emr](/workspace/data/airflow/dags/extentions/spark/emr.py). Both DAGs retain their existing task IDs, EMR lookup behavior, and XCom outputs.
+
+Both DAGs parsed and serialized successfully. Mocked EMR checks, Black, and `git diff --check` passed. Live AWS calls were outside this check.
+
+
+Q:
+
+› Great! It seems that we have DRY violation in those functions. I think we could use logic of 'resolve_emr_primary_ip' function and on a base of that create one universal function that return dataclass with two fields: ip address and hostname. Can we do that?
+
+
+A:
+
+• I’ll extract one resolver that returns a dataclass, then keep the two Airflow tasks as thin wrappers so their XCom outputs stay strings.
+
+• Yes. [`resolve_emr_primary()`](/workspace/data/airflow/dags/extentions/spark/emr.py:20) now makes one EMR lookup and returns an `EmrPrimaryNode` dataclass with `ip_address` and `hostname`. The two existing Airflow tasks keep their task IDs and return the same string outputs.
+
+Both tasks now require exactly one running primary. Previously, the streaming task picked the first if EMR returned several. Mocked checks covered zero or multiple primaries and missing endpoint fields, and both DAGs parsed and serialized successfully.
+
+
+Q:
+
+› Good, approved, commited. Thanks.
+
+
+A:
+
+• Thanks. The shared EMR resolver is in place. We’ll pick up with the E2E results when you’re ready.
+
+
+Q:
+
+› For first E2E test, check this log and tell me, is there unexpected events: '''32d000e3ec4f
+*** Reading remote log from Cloudwatch log_group: mwaa-local-v2.10.3-v.fedulov-Task log_stream: dag_id=games_opensearch/run_id=manual__2026-12-11T10_01_33.076167+00_00/task_id=emr_GameRegionCounts__tg.run_spark_job/attempt=1.log.
+[2026-12-11T10:05:08.567+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:05:08.580+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:05:08.582+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:05:08.592+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:05:08.593+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:05:08.593+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:05:08.593+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:05:08.593+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:05:08.596+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:05:08.597+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:05:08.598+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:05:08.598+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:05:08.598+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:05:08.598+0000] {taskinstance.py:2866} INFO - Starting attempt 1 of 2
+[2026-12-11T10:05:08.605+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:05:08.611+0000] {standard_task_runner.py:72} INFO - Started process 721 to run task
+[2026-12-11T10:05:08.614+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1188', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp6pq92ia5']
+[2026-12-11T10:05:08.614+0000] {standard_task_runner.py:105} INFO - Job 1188: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:05:08.615+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7f9574b91e40>]
+[2026-12-11T10:05:08.648+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:05:08.674+0000] {taskinstance.py:2384} DEBUG - Clearing XCom data
+[2026-12-11T10:05:08.697+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:05:08.709+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:05:08.713+0000] {taskinstance.py:3132} INFO - Exporting env vars: AIRFLOW_CTX_DAG_OWNER='***' AIRFLOW_CTX_DAG_ID='games_opensearch' AIRFLOW_CTX_TASK_ID='emr_GameRegionCounts__tg.run_spark_job' AIRFLOW_CTX_EXECUTION_DATE='2026-12-11T10:01:33.076167+00:00' AIRFLOW_CTX_TRY_NUMBER='1' AIRFLOW_CTX_DAG_RUN_ID='manual__2026-12-11T10:01:33.076167+00:00'
+[2026-12-11T10:05:08.714+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:05:08.715+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:05:08.715+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:05:08.729+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591
+[2026-12-11T10:05:09.007+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 HTTP 200 body={"apps":{}}
+[2026-12-11T10:05:09.015+0000] {runner.py:356} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 (applications: none): No active or successful YARN application. Submitting Spark attempt 1
+[2026-12-11T10:05:09.023+0000] {runner.py:409} INFO - Submitting Spark attempt 1 on 10.0.3.226 with tag gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591
+[2026-12-11T10:05:09.075+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T10:05:09.108+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T10:05:09.108+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T10:05:09.246+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0x6f0f6e50
+[2026-12-11T10:05:09.247+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T10:05:09.393+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T10:05:09.393+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T10:05:09.535+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T10:05:09.535+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T10:05:09.535+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T10:05:09.535+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T10:05:09.536+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T10:05:09.537+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T10:05:09.537+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T10:05:09.537+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T10:05:09.683+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T10:05:09.683+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T10:05:09.684+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T10:05:09.684+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T10:05:09.684+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T10:05:09.685+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T10:05:09.685+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T10:05:09.993+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T10:05:09.993+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T10:05:09.994+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T10:05:09.994+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T10:05:09.994+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T10:05:10.173+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T10:05:10.174+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T10:05:10.174+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T10:05:10.174+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'
+[2026-12-11T10:05:10.175+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'
+[2026-12-11T10:05:10.175+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T10:05:10.323+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T10:05:10.324+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T10:05:10.324+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T10:05:10.498+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T10:05:10.498+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T10:05:10.635+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T10:05:10.781+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T10:05:10.781+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T10:05:12.471+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T10:05:12.565+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T10:05:12.621+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T10:05:13.021+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO Configuration: resource-types.xml not found
+[2026-12-11T10:05:13.036+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T10:05:13.041+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T10:05:13.041+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T10:05:13.041+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO Client: Setting up container launch context for our AM
+[2026-12-11T10:05:13.047+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T10:05:13.053+0000] {ssh.py:543} INFO - 26/12/11 10:05:12 INFO Client: Preparing resources for our AM container
+[2026-12-11T10:05:13.079+0000] {ssh.py:543} INFO - 26/12/11 10:05:13 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T10:05:13.639+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:05:13.649+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:05:13.658+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:05:14.823+0000] {ssh.py:543} INFO - 26/12/11 10:05:14 INFO Client: Uploading resource file:/mnt/tmp/spark-1c5dd5cf-0f7b-4866-b9a7-4beff3a1fb24/__spark_libs__7328126029484472821.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170491/__spark_libs__7328126029484472821.zip
+[2026-12-11T10:05:16.272+0000] {ssh.py:543} INFO - 26/12/11 10:05:16 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T10:05:16.273+0000] {ssh.py:543} INFO - 26/12/11 10:05:16 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T10:05:16.332+0000] {ssh.py:543} INFO - 26/12/11 10:05:16 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T10:05:16.340+0000] {ssh.py:543} INFO - 26/12/11 10:05:16 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T10:05:16.340+0000] {ssh.py:543} INFO - 26/12/11 10:05:16 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T10:05:16.386+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T10:05:16.386+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T10:05:16.386+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T10:05:16.795+0000] {ssh.py:543} INFO - 26/12/11 10:05:16 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170491/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T10:05:18.684+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:05:18.691+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:05:18.700+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:05:18.774+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170491/hudi-defaults.conf
+[2026-12-11T10:05:18.899+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO Client: Uploading resource file:/mnt/tmp/spark-1c5dd5cf-0f7b-4866-b9a7-4beff3a1fb24/__spark_conf__5865588604999242231.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170491/__spark_conf__.zip
+[2026-12-11T10:05:18.954+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T10:05:18.954+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T10:05:18.954+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T10:05:18.954+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T10:05:18.955+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T10:05:18.973+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO Client: Submitting application application_1790248871652_170491 to ResourceManager
+[2026-12-11T10:05:19.001+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO YarnClientImpl: Submitted application application_1790248871652_170491
+[2026-12-11T10:05:19.002+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO Client: Application report for application_1790248871652_170491 (state: ACCEPTED)
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO Client:
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 diagnostics: AM container is launched, waiting for AM container to Register with RM
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 start time: 1796983518907
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170491/
+[2026-12-11T10:05:19.007+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T10:05:19.033+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T10:05:19.033+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-48ad2f18-9410-4e45-a52d-18e929cdc5b9
+[2026-12-11T10:05:19.034+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-1c5dd5cf-0f7b-4866-b9a7-4beff3a1fb24
+[2026-12-11T10:05:19.034+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T10:05:19.034+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T10:05:19.034+0000] {ssh.py:543} INFO - 26/12/11 10:05:18 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T10:05:19.076+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T10:05:19.077+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T10:05:19.078+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout='on report for application_1790248871652_170491 (state: ACCEPTED)\r\n26/12/11 10:05:18 INFO Client: \r\n\t client token: N/A\r\n\t diagnostics: AM container is launched, waiting for AM container to Register with RM\r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796983518907\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170491/\r\n\t user: hadoop\r\n26/12/11 10:05:18 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 10:05:18 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-48ad2f18-9410-4e45-a52d-18e929cdc5b9\r\n26/12/11 10:05:18 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-1c5dd5cf-0f7b-4866-b9a7-4beff3a1fb24\r\n26/12/11 10:05:18 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 10:05:18 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 10:05:18 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n'
+ stderr=''
+[2026-12-11T10:05:19.078+0000] {runner.py:446} INFO - Submitted YARN application application_1790248871652_170491
+[2026-12-11T10:05:19.089+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591
+[2026-12-11T10:05:19.177+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T10:05:19.364+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170491","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"AM container is launched, waiting for AM container to Register with RM","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591","priority":0,"startedTime":1796983518907,"launchTime":1796983518915,"finishedTime":0,"elapsedTime":384,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170491_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":2432,"allocatedVCores":1,"reservedMB":0,"reservedVCores":0,"runningContainers":1,"memorySeconds":2,"vcoreSeconds":0,"queueUsagePercentage":3.3216782,"clusterUsagePercentage":3.3216782,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:05:19.371+0000] {runner.py:356} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 (applications: application_1790248871652_170491): YARN reports application_1790248871652_170491 as ACCEPTED
+[2026-12-11T10:05:19.380+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:05:19.389+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T100508
+[2026-12-11T10:05:19.389+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:05:19.389+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:05:19.390+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:05:19.391+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:05:19.392+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:05:19.392+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100519Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+b11455fcafadb5bcc91151ac145da8abcf8ac62af2fc74ae4ad34fbc916ef314
+[2026-12-11T10:05:19.392+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100519Z
+20261211/us-east-1/logs/aws4_request
+df83007e1717a23b28518a982e75ace4fb4618097e81f8369b590c123baeedd8
+[2026-12-11T10:05:19.392+0000] {auth.py:435} DEBUG - Signature:
+64e31db082ef2c2f55bcb529f598c31fa3dd4f316f03d5f6aa2c84ccb8b7bed7
+[2026-12-11T10:05:19.393+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:05:20.164+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '88e8ecd5-1625-4036-b24e-dfe74e55e80f', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 10:05:20 GMT'}
+[2026-12-11T10:05:20.164+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T10:05:20.166+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '88e8ecd5-1625-4036-b24e-dfe74e55e80f', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 10:05:20 GMT'}
+[2026-12-11T10:05:20.166+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T10:05:20.166+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:05:20.325+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:05:20.325+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:05:20.327+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:05:20.327+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100520Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+b11455fcafadb5bcc91151ac145da8abcf8ac62af2fc74ae4ad34fbc916ef314
+[2026-12-11T10:05:20.327+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100520Z
+20261211/us-east-1/logs/aws4_request
+ad516de0b36cb9ea658834ab909350b5ca4257e8c66e5abc3bfd7cffe7e6d73e
+[2026-12-11T10:05:20.327+0000] {auth.py:435} DEBUG - Signature:
+a72d52d2641239e2885e8591f799e0cd85e5fcc85a7cf399b822767ab789a6b0
+[2026-12-11T10:05:20.327+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:05:20.336+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:05:20.337+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:05:20.502+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'b1552eb4-2970-4433-9ede-ea9f86eb3f8f', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:05:20 GMT'}
+[2026-12-11T10:05:20.502+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558493588971584989108153592978605026"}'
+[2026-12-11T10:05:20.502+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:05:21.359+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:05:21.360+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:05:21.373+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:05:21.374+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:05:21.375+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:05:21.375+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100521Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+680e591157429a1aaf5313c57fccb1336c3b61aa456f80b61a051ddbad4053c3
+[2026-12-11T10:05:21.375+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100521Z
+20261211/us-east-1/logs/aws4_request
+240f2d829126d84a6c55105b51ce5ebc76bca3e14a4260247c23da128528a7c0
+[2026-12-11T10:05:21.375+0000] {auth.py:435} DEBUG - Signature:
+61899cc5bca1526554c711e88a23dbf5ea0ce740213b50319d89e59c2c81e92e
+[2026-12-11T10:05:21.375+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:05:22.000+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '5135f4f2-eb3d-4f7c-8a95-5451262231d1', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:05:21 GMT'}
+[2026-12-11T10:05:22.000+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385255613026619456101889074951881426"}'
+[2026-12-11T10:05:22.001+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:05:30.338+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:05:40.339+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:05:50.340+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:06:00.340+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:01.341+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:02.342+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:03.343+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:04.343+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:05.344+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:06.344+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:07.346+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:08.347+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:09.348+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:10.349+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:11.351+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:12.352+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:13.354+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:14.355+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:06:15.355+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 6, 14, 379345, tzinfo=Timezone('UTC'))
+[2026-12-11T10:06:15.356+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 11) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 6, 14, 379345, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:06:17.790+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:06:17.803+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:06:17.805+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:06:17.812+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:06:17.813+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:06:17.817+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:06:17.817+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:06:17.817+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:06:17.818+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:06:17.821+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:06:17.822+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:06:17.822+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:06:17.822+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:06:17.822+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:06:17.829+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:06:17.835+0000] {standard_task_runner.py:72} INFO - Started process 746 to run task
+[2026-12-11T10:06:17.837+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1189', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp23v_2jaa']
+[2026-12-11T10:06:17.838+0000] {standard_task_runner.py:105} INFO - Job 1189: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:06:17.838+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x72aeb6a91e40>]
+[2026-12-11T10:06:17.873+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:06:17.914+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:06:17.926+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:06:17.930+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:06:17.931+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:06:17.931+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:06:17.939+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591
+[2026-12-11T10:06:18.220+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170491","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170491/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591","priority":0,"startedTime":1796983518907,"launchTime":1796983518915,"finishedTime":0,"elapsedTime":59239,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170491_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:44985","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":13696,"allocatedVCores":3,"reservedMB":0,"reservedVCores":0,"runningContainers":3,"memorySeconds":632393,"vcoreSeconds":142,"queueUsagePercentage":18.706293,"clusterUsagePercentage":18.706293,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"632393"},"entry":{"key":"vcores","value":"142"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":13696,"vCores":3,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":19328,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":13696},{"attributes":{},"maximumAllocation":0,"minimumAllocation":4,"name":"vcores","resourceType":"COUNTABLE","units":"","value":3}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:06:18.235+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:06:18.244+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T100508
+[2026-12-11T10:06:18.244+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:06:18.244+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:06:18.245+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:06:18.246+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:06:18.247+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:06:18.247+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100618Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2922779c7593d4de93b4c3c24543da2f6df9c61228a90cd1a830a7b2d2b4f61c
+[2026-12-11T10:06:18.247+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100618Z
+20261211/us-east-1/logs/aws4_request
+7ca43c93cc42d0b7dff2aa91d068b97f4d65e55f3323230691b3fb990ba42d89
+[2026-12-11T10:06:18.247+0000] {auth.py:435} DEBUG - Signature:
+193be607234aace5bb7387d302bbb0daf88c8102563c9f2d0883788328cdd5f8
+[2026-12-11T10:06:18.248+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:06:18.892+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '269149dd-d3be-428e-aa88-d1ffb4e1c93f', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:06:18 GMT'}
+[2026-12-11T10:06:18.892+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385255635237004614061860189663920850"}'
+[2026-12-11T10:06:18.893+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:06:19.381+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:06:19.382+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:06:19.693+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:06:19.693+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:06:19.708+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:06:19.709+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:06:19.710+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:06:19.710+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100619Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+9f54d8dd8f3d4b2dade566416958db723a30f9cf9d4dd8a728cabcb12845beac
+[2026-12-11T10:06:19.710+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100619Z
+20261211/us-east-1/logs/aws4_request
+560826b7beb29d0aed544b4df4e9c583618eaee00c8604eece52230cd90fb652
+[2026-12-11T10:06:19.710+0000] {auth.py:435} DEBUG - Signature:
+399709e75f638c6afe886412312077936bc09e468dab726057f77ea62336dd09
+[2026-12-11T10:06:19.710+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:06:20.356+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'c30405a3-d473-4d0a-ac4a-d89bb4ccb53b', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:06:20 GMT'}
+[2026-12-11T10:06:20.357+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914699278979998946588772233807660802"}'
+[2026-12-11T10:06:20.357+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:06:29.382+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:06:39.384+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:06:49.385+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:06:59.387+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:00.387+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:01.390+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:02.390+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:03.392+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:04.393+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:05.393+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:06.394+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:07.395+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:08.396+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:09.397+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:10.398+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:11.399+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:12.400+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:13.401+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 7, 13, 234572, tzinfo=Timezone('UTC'))
+[2026-12-11T10:07:13.401+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 12) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 7, 13, 234572, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:07:15.877+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:07:15.891+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:07:15.893+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:07:15.900+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:07:15.900+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:07:15.904+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:07:15.904+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:07:15.904+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:07:15.907+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:07:15.907+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:07:15.908+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:07:15.908+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:07:15.908+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:07:15.908+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:07:15.916+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:07:15.921+0000] {standard_task_runner.py:72} INFO - Started process 769 to run task
+[2026-12-11T10:07:15.924+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1190', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpdu_gmhj5']
+[2026-12-11T10:07:15.924+0000] {standard_task_runner.py:105} INFO - Job 1190: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:07:15.925+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x75bb8b781e40>]
+[2026-12-11T10:07:15.960+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:07:15.999+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:07:16.011+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:07:16.014+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:07:16.015+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:07:16.015+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:07:16.022+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591
+[2026-12-11T10:07:16.297+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170491","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170491/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591","priority":0,"startedTime":1796983518907,"launchTime":1796983518915,"finishedTime":0,"elapsedTime":117318,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170491_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:44985","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":30592,"allocatedVCores":6,"reservedMB":0,"reservedVCores":0,"runningContainers":6,"memorySeconds":2342824,"vcoreSeconds":478,"queueUsagePercentage":41.78322,"clusterUsagePercentage":41.78322,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2342824"},"entry":{"key":"vcores","value":"478"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":30592,"vCores":6,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":24960,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":30592},{"attributes":{},"maximumAllocation":0,"minimumAllocation":5,"name":"vcores","resourceType":"COUNTABLE","units":"","value":6}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:07:16.305+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:07:16.314+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T100508
+[2026-12-11T10:07:16.314+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:07:16.314+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:07:16.315+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:07:16.316+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:07:16.317+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:07:16.317+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100716Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+83c24025451f0c210e7c953f569bc860b506dd1f9d8c238dbe76ce5fb206a51e
+[2026-12-11T10:07:16.317+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100716Z
+20261211/us-east-1/logs/aws4_request
+042a8b8b40bf999ee07b732d15a9eeec8560dc44ec6730f5ac2fc0e25384291e
+[2026-12-11T10:07:16.317+0000] {auth.py:435} DEBUG - Signature:
+558e6e54f5290e638d116f79d29f7b8fdbe167e49ee6e9327596d2beaf4a75b1
+[2026-12-11T10:07:16.317+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:07:17.041+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '5c9c53b0-0dc9-4fe5-9fad-da0bd50d3136', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:07:16 GMT'}
+[2026-12-11T10:07:17.041+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914699315547587138292079358610769666"}'
+[2026-12-11T10:07:17.042+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:07:17.427+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:07:17.427+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:07:18.021+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:07:18.021+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:07:18.038+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:07:18.039+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:07:18.040+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:07:18.040+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100718Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+4cb580cf94e914748eb8cbd3b7f2d702120168929c8fd2dfa6e133c39b819a6c
+[2026-12-11T10:07:18.040+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100718Z
+20261211/us-east-1/logs/aws4_request
+8f247736031ce4edbc5b4f93a18b2d942a25d7bae28b44449541009e0ed20b8c
+[2026-12-11T10:07:18.040+0000] {auth.py:435} DEBUG - Signature:
+d89fe1deceb5c24ac205754602936a6146f26a230d8e8cd1c5e6c85d1c32624e
+[2026-12-11T10:07:18.040+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:07:18.667+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'affccad7-dfc8-4a06-baaa-0df07c041251', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:07:18 GMT'}
+[2026-12-11T10:07:18.668+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388952888820880922033993495363977474"}'
+[2026-12-11T10:07:18.668+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:07:27.429+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:07:37.430+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:07:47.430+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:07:57.431+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:58.432+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:07:59.433+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:00.433+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:01.434+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:02.434+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:03.435+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:04.435+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:05.436+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:06.437+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:07.437+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:08.438+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:09.438+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:10.439+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:08:11.439+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 8, 11, 304833, tzinfo=Timezone('UTC'))
+[2026-12-11T10:08:11.439+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 13) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 8, 11, 304833, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:08:13.948+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:08:13.961+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:08:13.963+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:08:13.970+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:08:13.970+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:08:13.974+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:08:13.974+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:08:13.974+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:08:13.974+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:08:13.977+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:08:13.978+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:08:13.979+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:08:13.979+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:08:13.979+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:08:13.986+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:08:13.992+0000] {standard_task_runner.py:72} INFO - Started process 792 to run task
+[2026-12-11T10:08:13.994+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1191', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpa1kcp8_1']
+[2026-12-11T10:08:13.995+0000] {standard_task_runner.py:105} INFO - Job 1191: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:08:13.995+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7c30815b5e40>]
+[2026-12-11T10:08:14.031+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:08:14.072+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:08:14.085+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:08:14.088+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:08:14.088+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:08:14.089+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:08:14.095+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591
+[2026-12-11T10:08:14.362+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170491","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"SUCCEEDED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170491/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591","priority":0,"startedTime":1796983518907,"launchTime":1796983518915,"finishedTime":1796983644509,"elapsedTime":125602,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170491_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:44985","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":2618204,"vcoreSeconds":533,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2618204"},"entry":{"key":"vcores","value":"533"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:08:14.369+0000] {runner.py:356} INFO - Spark job transition monitoring -> succeeded for tag gameregioncounts-2612111001-f9bc2a6ba5054372a84c6f6a6bbbe591 (applications: application_1790248871652_170491): YARN application application_1790248871652_170491 finished successfully
+[2026-12-11T10:08:14.384+0000] {__init__.py:77} DEBUG - Lineage called with inlets: [], outlets: []
+[2026-12-11T10:08:14.390+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:08:14.390+0000] {taskinstance.py:352} INFO - Marking task as SUCCESS. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T100508, end_date=20261211T100814
+[2026-12-11T10:08:14.395+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:08:14.396+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:08:14.397+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:08:14.398+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:08:14.398+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100814Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+5653f7204d08afd462abf253c38c4dfc4ceb4f394c9b18bc13eb8591daa6a788
+[2026-12-11T10:08:14.398+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100814Z
+20261211/us-east-1/logs/aws4_request
+1a72ed573830532953e6c28082b77c5098a6b692d023b84c09667c834458f324
+[2026-12-11T10:08:14.398+0000] {auth.py:435} DEBUG - Signature:
+6440384942d74f86501445082dfcc8e841c87dc6dda1659ff436252f024263bc
+[2026-12-11T10:08:14.398+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:08:15.049+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '14323997-f117-4dc1-b8fe-4a3845e98776', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:08:14 GMT'}
+[2026-12-11T10:08:15.049+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388952956949895486416424484221223170"}'
+[2026-12-11T10:08:15.049+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:08:15.892+0000] {local_task_job_runner.py:266} INFO - Task exited with return code 0
+[2026-12-11T10:08:15.893+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:08:15.909+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:08:15.909+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:08:15.911+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:08:15.911+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T100815Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+45e2aaf22f4d28aa985aed6025f4a9761a26ad2ebc3b91afd5b78d0c444f6ebc
+[2026-12-11T10:08:15.911+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T100815Z
+20261211/us-east-1/logs/aws4_request
+a4c43c975e721101b471eb4f12643880133e669f7662ee73f33afeca73d4d80f
+[2026-12-11T10:08:15.911+0000] {auth.py:435} DEBUG - Signature:
+14054414aee66ed9ed719e8cb3a8a8fcbe69703e68dc66f68f9f04043b355965
+[2026-12-11T10:08:15.911+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:08:16.544+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '30ebaddd-188d-489a-8023-fa1a4a326663', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:08:16 GMT'}
+[2026-12-11T10:08:16.544+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914699358325427265355736828757411586"}'
+[2026-12-11T10:08:16.545+0000] {retryhandler.py:211} DEBUG - No retry needed.
+'''
+
+
+A:
+
+• The Spark task reached `SUCCESS` on its first submission. I’ll compare the log with the E2E #1 criteria and record what this run verified.
+
+• **No unexpected Spark runner behavior.** One application, `application_1790248871652_170491`, went from `ACCEPTED` to `RUNNING` to `FINISHED/SUCCEEDED`. Airflow deferred and resumed on the same task attempt, then marked it `SUCCESS` at **10:08:14 UTC**. There were no retries, cancellations, or duplicate submissions. Exit code `100` on the earlier worker processes was the expected deferral signal.
+
+Two environment details stood out:
+
+- **CloudWatch:** One upload reported a missing log stream. Subsequent uploads succeeded, and the task continued normally.
+- **Local configuration:** The log reports disabled SSH host-key verification and an empty Airflow encryption key. Neither interrupted this run.
+
+**E2E #1 passed for the Spark runner.** This run used the debug JAR and runner-only DAG wiring, so the S3 success marker and OpenSearch update are still unverified. [E2E-05](/workspace/data/.local/MLDE-667-af-spark.md:402)
+
+
+Q:
+
+› I have logs for test #3: '''32d000e3ec4f
+*** Reading remote log from Cloudwatch log_group: mwaa-local-v2.10.3-v.fedulov-Task log_stream: dag_id=games_opensearch/run_id=manual__2026-12-11T10_01_33.076167+00_00/task_id=emr_GameRegionCounts__tg.run_spark_job/attempt=3.log.
+[2026-12-11T10:32:55.518+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:32:55.533+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:32:55.535+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:32:55.541+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:32:55.541+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:32:55.541+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:32:55.546+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:32:55.546+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:32:55.548+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:32:55.549+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:32:55.551+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:32:55.551+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:32:55.551+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:32:55.551+0000] {taskinstance.py:2866} INFO - Starting attempt 3 of 4
+[2026-12-11T10:32:55.558+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:32:55.563+0000] {standard_task_runner.py:72} INFO - Started process 884 to run task
+[2026-12-11T10:32:55.566+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1195', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp5otpx0jy']
+[2026-12-11T10:32:55.566+0000] {standard_task_runner.py:105} INFO - Job 1195: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:32:55.567+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7bf6b0a59e40>]
+[2026-12-11T10:32:55.599+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:32:55.622+0000] {taskinstance.py:2384} DEBUG - Clearing XCom data
+[2026-12-11T10:32:55.646+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:32:55.657+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:32:55.660+0000] {taskinstance.py:3132} INFO - Exporting env vars: AIRFLOW_CTX_DAG_OWNER='***' AIRFLOW_CTX_DAG_ID='games_opensearch' AIRFLOW_CTX_TASK_ID='emr_GameRegionCounts__tg.run_spark_job' AIRFLOW_CTX_EXECUTION_DATE='2026-12-11T10:01:33.076167+00:00' AIRFLOW_CTX_TRY_NUMBER='3' AIRFLOW_CTX_DAG_RUN_ID='manual__2026-12-11T10:01:33.076167+00:00'
+[2026-12-11T10:32:55.660+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:32:55.661+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:32:55.661+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:32:55.675+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:32:55.955+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{}}
+[2026-12-11T10:32:55.962+0000] {runner.py:356} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf (applications: none): No active or successful YARN application. Submitting Spark attempt 1
+[2026-12-11T10:32:55.969+0000] {runner.py:409} INFO - Submitting Spark attempt 1 on 10.0.3.226 with tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:32:56.010+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T10:32:56.041+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T10:32:56.041+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T10:32:56.186+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0xaa8b0e90
+[2026-12-11T10:32:56.186+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T10:32:56.330+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T10:32:56.331+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T10:32:56.483+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T10:32:56.484+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T10:32:56.485+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T10:32:56.486+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T10:32:56.638+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T10:32:56.638+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T10:32:56.638+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T10:32:56.638+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T10:32:56.638+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T10:32:56.639+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T10:32:56.639+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T10:32:57.012+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T10:32:57.013+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T10:32:57.013+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T10:32:57.013+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T10:32:57.013+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T10:32:57.205+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T10:32:57.205+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T10:32:57.205+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T10:32:57.205+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'
+[2026-12-11T10:32:57.206+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'
+[2026-12-11T10:32:57.206+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T10:32:57.349+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T10:32:57.350+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T10:32:57.350+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T10:32:57.521+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T10:32:57.521+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T10:32:57.667+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T10:32:57.807+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T10:32:57.807+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T10:32:59.772+0000] {ssh.py:543} INFO - 26/12/11 10:32:59 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T10:32:59.855+0000] {ssh.py:543} INFO - 26/12/11 10:32:59 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T10:32:59.916+0000] {ssh.py:543} INFO - 26/12/11 10:32:59 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T10:33:00.323+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO Configuration: resource-types.xml not found
+[2026-12-11T10:33:00.324+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T10:33:00.330+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T10:33:00.330+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T10:33:00.331+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO Client: Setting up container launch context for our AM
+[2026-12-11T10:33:00.337+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T10:33:00.343+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 INFO Client: Preparing resources for our AM container
+[2026-12-11T10:33:00.372+0000] {ssh.py:543} INFO - 26/12/11 10:33:00 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T10:33:00.592+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:33:00.598+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:33:00.609+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:33:02.073+0000] {ssh.py:543} INFO - 26/12/11 10:33:02 INFO Client: Uploading resource file:/mnt/tmp/spark-4ecb69b9-1087-4240-8b48-ae408c272bca/__spark_libs__5101765544554883374.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170543/__spark_libs__5101765544554883374.zip
+[2026-12-11T10:33:03.367+0000] {ssh.py:543} INFO - 26/12/11 10:33:03 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T10:33:03.367+0000] {ssh.py:543} INFO - 26/12/11 10:33:03 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T10:33:03.434+0000] {ssh.py:543} INFO - 26/12/11 10:33:03 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T10:33:03.445+0000] {ssh.py:543} INFO - 26/12/11 10:33:03 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T10:33:03.445+0000] {ssh.py:543} INFO - 26/12/11 10:33:03 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T10:33:03.494+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T10:33:03.494+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T10:33:03.495+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T10:33:03.913+0000] {ssh.py:543} INFO - 26/12/11 10:33:03 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170543/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T10:33:05.635+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:33:05.641+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:33:05.648+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:33:05.777+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170543/hudi-defaults.conf
+[2026-12-11T10:33:05.940+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO Client: Uploading resource file:/mnt/tmp/spark-4ecb69b9-1087-4240-8b48-ae408c272bca/__spark_conf__15246231760409263165.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170543/__spark_conf__.zip
+[2026-12-11T10:33:05.987+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T10:33:05.987+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T10:33:05.988+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T10:33:05.988+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T10:33:05.988+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T10:33:06.013+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO Client: Submitting application application_1790248871652_170543 to ResourceManager
+[2026-12-11T10:33:06.040+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO YarnClientImpl: Submitted application application_1790248871652_170543
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO Client: Application report for application_1790248871652_170543 (state: ACCEPTED)
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO Client:
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 diagnostics: [Fri Dec 11 10:33:05 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:73216, vCores:52> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 97.68903 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:71524, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ;
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 start time: 1796985185953
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T10:33:06.041+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/
+[2026-12-11T10:33:06.042+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T10:33:06.068+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T10:33:06.068+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-4ecb69b9-1087-4240-8b48-ae408c272bca
+[2026-12-11T10:33:06.068+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-2f8734de-dad1-4d3e-a300-d3260ef49909
+[2026-12-11T10:33:06.068+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T10:33:06.069+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T10:33:06.069+0000] {ssh.py:543} INFO - 26/12/11 10:33:05 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T10:33:06.123+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T10:33:06.123+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T10:33:06.123+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout="'s capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:71524, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ; \r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796985185953\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/\r\n\t user: hadoop\r\n26/12/11 10:33:05 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 10:33:05 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-4ecb69b9-1087-4240-8b48-ae408c272bca\r\n26/12/11 10:33:05 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-2f8734de-dad1-4d3e-a300-d3260ef49909\r\n26/12/11 10:33:05 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 10:33:05 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 10:33:05 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n"
+ stderr=''
+[2026-12-11T10:33:06.124+0000] {runner.py:446} INFO - Submitted YARN application application_1790248871652_170543
+[2026-12-11T10:33:06.131+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:33:06.223+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T10:33:06.401+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"[Fri Dec 11 10:33:05 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:73216, vCores:52> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 97.68903 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:71524, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ; ","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":0,"finishedTime":0,"elapsedTime":382,"masterNodeId":"","allocatedMB":0,"allocatedVCores":0,"reservedMB":0,"reservedVCores":0,"runningContainers":0,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":-1,"resourceName":"*","capability":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":1,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:33:06.408+0000] {runner.py:356} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf (applications: application_1790248871652_170543): YARN reports application_1790248871652_170543 as ACCEPTED
+[2026-12-11T10:33:06.415+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:33:06.425+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:33:06.425+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:33:06.425+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:33:06.426+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:33:06.426+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:33:06.428+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:33:06.428+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103306Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+dd9731c663bf18de25c7b69103371a3bcec3384c99261e92b708c26e9d65462c
+[2026-12-11T10:33:06.428+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103306Z
+20261211/us-east-1/logs/aws4_request
+3774b7ac86756a65b28b56f64fa14d8f2cfccc39b944653e18424371db39da4b
+[2026-12-11T10:33:06.428+0000] {auth.py:435} DEBUG - Signature:
+a1c8fbc1b0842fc6f8a450fd129e5acfa491764125c41faddb0bb09100fa24b7
+[2026-12-11T10:33:06.428+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:33:07.215+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '2bc35bbc-aa02-452d-9840-1d2f92486aa3', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 10:33:07 GMT'}
+[2026-12-11T10:33:07.216+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T10:33:07.217+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '2bc35bbc-aa02-452d-9840-1d2f92486aa3', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 10:33:07 GMT'}
+[2026-12-11T10:33:07.217+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T10:33:07.218+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:33:07.374+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:33:07.374+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:33:07.375+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:33:07.375+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103307Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+dd9731c663bf18de25c7b69103371a3bcec3384c99261e92b708c26e9d65462c
+[2026-12-11T10:33:07.375+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103307Z
+20261211/us-east-1/logs/aws4_request
+48731c990abcc02ba5ff933b80660ddad0832fed005298e8a2a898d3ebfa69bf
+[2026-12-11T10:33:07.375+0000] {auth.py:435} DEBUG - Signature:
+11b860243ac4e335d541629323f73e33b08fea9c023827d5db3afd19ca1829a1
+[2026-12-11T10:33:07.376+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:33:07.565+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '576d9dc1-2e50-4e87-9947-776305634e77', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:33:07 GMT'}
+[2026-12-11T10:33:07.565+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558494387870870068322124186127434722"}'
+[2026-12-11T10:33:07.565+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:33:07.659+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:33:07.659+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:33:08.431+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:33:08.431+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:33:08.442+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:33:08.443+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:33:08.444+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:33:08.444+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103308Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+ab575e91789f2c9b0d04efecd96c1066f4508ad4c8eb999bd786ddc39a023383
+[2026-12-11T10:33:08.444+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103308Z
+20261211/us-east-1/logs/aws4_request
+e8c03672d905e48d4fabb716f46f79bc1e07236c70c96f8e6c37fdf896229bf4
+[2026-12-11T10:33:08.444+0000] {auth.py:435} DEBUG - Signature:
+134c1d11b392f6793025568e261315520556988a087bf6547e91a3c6e51296c9
+[2026-12-11T10:33:08.444+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:33:09.095+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'b42e291d-4076-4e61-b0a7-d0d28ecac624', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:33:09 GMT'}
+[2026-12-11T10:33:09.095+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914700334213870187790635900050867970"}'
+[2026-12-11T10:33:09.096+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:33:17.661+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:33:27.662+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:33:37.663+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:33:47.664+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:48.665+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:49.666+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:50.667+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:51.667+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:52.669+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:53.670+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:54.670+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:55.672+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:56.672+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:57.673+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:58.674+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:33:59.676+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:00.677+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:01.678+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 34, 1, 415203, tzinfo=Timezone('UTC'))
+[2026-12-11T10:34:01.678+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 14) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 34, 1, 415203, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:34:04.838+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:34:04.850+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:34:04.852+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:34:04.859+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:34:04.863+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:34:04.863+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:34:04.864+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:34:04.864+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:34:04.864+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:34:04.866+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:34:04.867+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:34:04.868+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:34:04.868+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:34:04.868+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:34:04.874+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:34:04.882+0000] {standard_task_runner.py:72} INFO - Started process 909 to run task
+[2026-12-11T10:34:04.884+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1196', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpe8o8qxlm']
+[2026-12-11T10:34:04.885+0000] {standard_task_runner.py:105} INFO - Job 1196: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:34:04.885+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7437569d9ee0>]
+[2026-12-11T10:34:04.918+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:34:04.959+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:34:04.971+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:34:04.974+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:34:04.975+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:34:04.975+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:34:04.983+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:34:05.270+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"[Fri Dec 11 10:33:05 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:73216, vCores:52> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 97.68903 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:71524, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ; ","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":0,"finishedTime":0,"elapsedTime":59252,"masterNodeId":"","allocatedMB":0,"allocatedVCores":0,"reservedMB":0,"reservedVCores":0,"runningContainers":0,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":-1,"resourceName":"*","capability":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":1,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:34:05.276+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:34:05.286+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:34:05.286+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:34:05.286+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:34:05.287+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:34:05.288+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:34:05.289+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:34:05.289+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103405Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+3670addb23b7a370d7b98290392028bc96b3783e21549c7e564f946dba9ca27a
+[2026-12-11T10:34:05.289+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103405Z
+20261211/us-east-1/logs/aws4_request
+09177e76f596ebae1d6a3c4374eccf3cedcc3e8cf626f1bdee3d65fc84a43e57
+[2026-12-11T10:34:05.289+0000] {auth.py:435} DEBUG - Signature:
+50d2246809110c191e525c3f744b0fc13c8da810512f4159e06dbd007e00785e
+[2026-12-11T10:34:05.289+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:34:05.706+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:34:05.706+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:34:05.919+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '8cfe8460-110f-4791-ab00-8d06ad4afb33', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:34:05 GMT'}
+[2026-12-11T10:34:05.919+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385256269961745537969959599364637394"}'
+[2026-12-11T10:34:05.920+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:34:06.739+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:34:06.740+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:34:06.755+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:34:06.756+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:34:06.757+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:34:06.757+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103406Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+35b25c1a3b45ad5069a5692542374c63a1cc1cab74c832d89fa8df6286c1f06b
+[2026-12-11T10:34:06.757+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103406Z
+20261211/us-east-1/logs/aws4_request
+ff2c1cef2c211290a860feed6d1c9079a9a7b6f644fd6adcd8adfe6473991c6a
+[2026-12-11T10:34:06.757+0000] {auth.py:435} DEBUG - Signature:
+05a1960caadad74e9cf4e13599af4b301d25e2119499812d4a20d1de1f0171a0
+[2026-12-11T10:34:06.757+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:34:07.392+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'b136b461-c1e9-48e5-931f-ba2a6411424d', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:34:07 GMT'}
+[2026-12-11T10:34:07.392+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939404299325310706147219338837360642"}'
+[2026-12-11T10:34:07.393+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:34:15.708+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:34:25.708+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:34:35.709+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:34:45.710+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:46.711+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:47.712+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:48.713+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:49.713+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:50.714+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:51.714+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:52.716+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:53.717+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:54.717+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:55.718+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:56.719+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:57.719+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:58.720+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:34:59.721+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:00.722+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 35, 0, 276104, tzinfo=Timezone('UTC'))
+[2026-12-11T10:35:00.722+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 15) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 35, 0, 276104, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:35:02.784+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:35:02.795+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:35:02.798+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:35:02.805+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:35:02.806+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:35:02.806+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:35:02.809+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:35:02.809+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:35:02.809+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:35:02.809+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:35:02.810+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:35:02.812+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:35:02.813+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:35:02.813+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:35:02.820+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:35:02.826+0000] {standard_task_runner.py:72} INFO - Started process 932 to run task
+[2026-12-11T10:35:02.829+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1197', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmps59h19qg']
+[2026-12-11T10:35:02.829+0000] {standard_task_runner.py:105} INFO - Job 1197: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:35:02.830+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7419d3441e40>]
+[2026-12-11T10:35:02.864+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:35:02.903+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:35:02.915+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:35:02.918+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:35:02.919+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:35:02.919+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:35:02.925+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:35:03.252+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"[Fri Dec 11 10:35:03 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Last Node which was processed for the application : ip-10-0-3-98.ec2.internal:8041 ( Partition : [], Total resource : <memory:5632, vCores:4>, Available resource : <memory:768, vCores:3> ). Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:73216, vCores:52> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 98.17936 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:71883, vCores:17> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ; ","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":0,"finishedTime":0,"elapsedTime":117233,"masterNodeId":"","allocatedMB":0,"allocatedVCores":0,"reservedMB":9728,"reservedVCores":4,"runningContainers":0,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":-1,"resourceName":"*","capability":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":1,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"reserved":{"memory":9728,"vCores":4,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":7296,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":9728},{"attributes":{},"maximumAllocation":0,"minimumAllocation":3,"name":"vcores","resourceType":"COUNTABLE","units":"","value":4}]}},"pending":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:35:03.260+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:35:03.271+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:35:03.271+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:35:03.271+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:35:03.272+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:35:03.273+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:35:03.274+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:35:03.274+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103503Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+9dfc392a5590e2af74160e9868664cc7cae4f7b6522d886cc1b2ca1d6a8b3b4e
+[2026-12-11T10:35:03.274+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103503Z
+20261211/us-east-1/logs/aws4_request
+190649fd9f8f47607c08dea7e1ce14ffebb3b2a0ae7a7a146457059c21156705
+[2026-12-11T10:35:03.274+0000] {auth.py:435} DEBUG - Signature:
+319719d8f9903e343b0b8587f3d9fef3a2fcc4d3762c6a4746147f478746b3ad
+[2026-12-11T10:35:03.274+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:35:03.929+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '7e38922d-1cc7-4b78-9fa8-1e26dbefeb91', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:35:03 GMT'}
+[2026-12-11T10:35:03.929+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388954842828234904092691686855016706"}'
+[2026-12-11T10:35:03.930+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:35:04.754+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:35:04.754+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:35:04.765+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:35:04.766+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:35:04.781+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:35:04.781+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:35:04.782+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:35:04.782+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103504Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+0fc9f5062a70f15a516182a78dadb70093c19180d633d8ac0d935d824b604975
+[2026-12-11T10:35:04.782+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103504Z
+20261211/us-east-1/logs/aws4_request
+4e4291926d0a546d9b095f880ff3d5f4c37e51848477157ed7c5c37d983bab24
+[2026-12-11T10:35:04.783+0000] {auth.py:435} DEBUG - Signature:
+cb86046b8f89b4a1a0eb806d86fe69536e13c37284859e28e0e406fa9d153ba8
+[2026-12-11T10:35:04.783+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:35:05.434+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '28349170-5a73-4a1f-aad2-12b897865b52', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:35:05 GMT'}
+[2026-12-11T10:35:05.434+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914700413550836025820298090777675522"}'
+[2026-12-11T10:35:05.435+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:35:14.756+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:35:24.757+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:35:34.757+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:35:44.759+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:45.759+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:46.760+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:47.761+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:48.762+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:49.763+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:50.765+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:51.766+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:52.766+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:53.768+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:54.769+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:55.769+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:56.771+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:57.772+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:35:58.772+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 35, 58, 260139, tzinfo=Timezone('UTC'))
+[2026-12-11T10:35:58.773+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 16) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 35, 58, 260139, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:36:01.816+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:36:01.828+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:36:01.830+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:36:01.837+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:36:01.841+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:36:01.841+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:36:01.842+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:36:01.842+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:36:01.842+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:36:01.842+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:36:01.844+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:36:01.845+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:36:01.845+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:36:01.845+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:36:01.852+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:36:01.858+0000] {standard_task_runner.py:72} INFO - Started process 955 to run task
+[2026-12-11T10:36:01.861+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1198', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp6rsvvc0u']
+[2026-12-11T10:36:01.862+0000] {standard_task_runner.py:105} INFO - Job 1198: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:36:01.862+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7b2f5bec5e40>]
+[2026-12-11T10:36:01.896+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:36:01.939+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:36:01.953+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:36:01.957+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:36:01.958+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:36:01.958+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:36:01.964+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:36:02.244+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:36:02.251+0000] {runner.py:356} INFO - Spark job transition monitoring -> ready for tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf (applications: application_1790248871652_170543): YARN application application_1790248871652_170543: FINISHED/FAILED
+[2026-12-11T10:36:02.263+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:36:02.276+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:36:02.277+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:36:02.277+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:36:02.277+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:36:02.278+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:36:02.279+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:36:02.279+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103602Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+bc169acda5359063ff0eb04893da415e30af1483125c14bb08762bd651065c7e
+[2026-12-11T10:36:02.279+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103602Z
+20261211/us-east-1/logs/aws4_request
+7a813c7c047ed0e82462287f5e15c9201746f2d622892e5210c0fbe2d2464d7b
+[2026-12-11T10:36:02.279+0000] {auth.py:435} DEBUG - Signature:
+fedb779df7d83b3e895bab83d044b46d001d6ef54aec79e3e363a15d57014857
+[2026-12-11T10:36:02.279+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:36:02.811+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:36:02.811+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:36:02.943+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '6d534704-4658-4db5-ad85-28aebdeac1a4', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:36:02 GMT'}
+[2026-12-11T10:36:02.944+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385256313628146142450373429930492626"}'
+[2026-12-11T10:36:02.944+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:36:03.798+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:36:03.799+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:36:03.814+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:36:03.814+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:36:03.815+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:36:03.815+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103603Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+65278e6b01fbb0b9d2bc2ac9af6f503f5f8ee82552215d06f800bd7d07edb987
+[2026-12-11T10:36:03.815+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103603Z
+20261211/us-east-1/logs/aws4_request
+1b722e112ca867535e04a03c1c9371acffd6437de6e5314d175c045a53672efa
+[2026-12-11T10:36:03.816+0000] {auth.py:435} DEBUG - Signature:
+bad3f53a7e93c9c14a833963f9db2da4b6d9156edd044a4f187fd33afcf9f6cf
+[2026-12-11T10:36:03.816+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:36:04.429+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '135d4948-5d22-41a6-a3fe-7cec100c0587', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:36:04 GMT'}
+[2026-12-11T10:36:04.429+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380385254012131592377469248137594626"}'
+[2026-12-11T10:36:04.429+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:36:12.812+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:36:22.812+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:36:32.813+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:36:42.813+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:43.814+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:44.816+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:45.817+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:46.818+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:47.819+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:48.819+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:49.821+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:50.822+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:51.823+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:52.824+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:53.825+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:54.827+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:55.827+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:56.828+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:36:57.829+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 36, 57, 263260, tzinfo=Timezone('UTC'))
+[2026-12-11T10:36:57.829+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 17) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 36, 57, 263260, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:37:00.457+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:37:00.473+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:37:00.476+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:37:00.484+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:37:00.489+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:37:00.489+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:37:00.489+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:37:00.489+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:37:00.490+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:37:00.491+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:37:00.494+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:37:00.496+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:37:00.496+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:37:00.496+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:37:00.504+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:37:00.510+0000] {standard_task_runner.py:72} INFO - Started process 978 to run task
+[2026-12-11T10:37:00.512+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1199', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpa9u1hppj']
+[2026-12-11T10:37:00.513+0000] {standard_task_runner.py:105} INFO - Job 1199: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:37:00.513+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x756a6d1cde40>]
+[2026-12-11T10:37:00.547+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:37:00.588+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:37:00.601+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:37:00.604+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:37:00.605+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:37:00.605+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:37:00.611+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:37:00.905+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:37:00.914+0000] {runner.py:356} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf (applications: application_1790248871652_170543): No active or successful YARN application. Submitting Spark attempt 2
+[2026-12-11T10:37:00.922+0000] {runner.py:409} INFO - Submitting Spark attempt 2 on 10.0.3.226 with tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:37:00.960+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T10:37:00.990+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T10:37:00.990+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T10:37:01.148+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0x670d0fd0
+[2026-12-11T10:37:01.149+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T10:37:01.331+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T10:37:01.331+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T10:37:01.488+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T10:37:01.489+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T10:37:01.490+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T10:37:01.634+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T10:37:01.634+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T10:37:01.634+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T10:37:01.634+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T10:37:01.635+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T10:37:01.635+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T10:37:01.635+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T10:37:01.949+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T10:37:01.949+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T10:37:01.949+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T10:37:01.949+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T10:37:01.949+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T10:37:02.145+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T10:37:02.145+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T10:37:02.146+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T10:37:02.146+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'
+[2026-12-11T10:37:02.146+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'
+[2026-12-11T10:37:02.147+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T10:37:02.288+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T10:37:02.289+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T10:37:02.289+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T10:37:02.483+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T10:37:02.483+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T10:37:02.629+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T10:37:02.771+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T10:37:02.771+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T10:37:04.750+0000] {ssh.py:543} INFO - 26/12/11 10:37:04 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T10:37:04.848+0000] {ssh.py:543} INFO - 26/12/11 10:37:04 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T10:37:04.918+0000] {ssh.py:543} INFO - 26/12/11 10:37:04 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T10:37:05.359+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO Configuration: resource-types.xml not found
+[2026-12-11T10:37:05.360+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T10:37:05.367+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T10:37:05.368+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T10:37:05.368+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO Client: Setting up container launch context for our AM
+[2026-12-11T10:37:05.372+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T10:37:05.379+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 INFO Client: Preparing resources for our AM container
+[2026-12-11T10:37:05.414+0000] {ssh.py:543} INFO - 26/12/11 10:37:05 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T10:37:05.539+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:37:05.545+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:37:05.554+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:37:07.251+0000] {ssh.py:543} INFO - 26/12/11 10:37:07 INFO Client: Uploading resource file:/mnt/tmp/spark-5547cf62-70be-413c-b6f3-268d7d13282c/__spark_libs__11233173755948158710.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170551/__spark_libs__11233173755948158710.zip
+[2026-12-11T10:37:10.579+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:37:10.584+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:37:10.592+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:37:11.051+0000] {ssh.py:543} INFO - 26/12/11 10:37:10 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T10:37:11.051+0000] {ssh.py:543} INFO - 26/12/11 10:37:10 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T10:37:11.123+0000] {ssh.py:543} INFO - 26/12/11 10:37:11 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T10:37:11.136+0000] {ssh.py:543} INFO - 26/12/11 10:37:11 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T10:37:11.137+0000] {ssh.py:543} INFO - 26/12/11 10:37:11 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T10:37:11.190+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T10:37:11.191+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T10:37:11.191+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T10:37:11.685+0000] {ssh.py:543} INFO - 26/12/11 10:37:11 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170551/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T10:37:13.665+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170551/hudi-defaults.conf
+[2026-12-11T10:37:13.810+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO Client: Uploading resource file:/mnt/tmp/spark-5547cf62-70be-413c-b6f3-268d7d13282c/__spark_conf__6903477356377922943.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170551/__spark_conf__.zip
+[2026-12-11T10:37:13.853+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T10:37:13.861+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T10:37:13.861+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T10:37:13.861+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T10:37:13.862+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T10:37:13.883+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO Client: Submitting application application_1790248871652_170551 to ResourceManager
+[2026-12-11T10:37:13.913+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO YarnClientImpl: Submitted application application_1790248871652_170551
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO Client: Application report for application_1790248871652_170551 (state: ACCEPTED)
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO Client:
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 	 diagnostics: [Fri Dec 11 10:37:13 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:78848, vCores:56> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 96.88007 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:78848, vCores:56> ; Queue's used capacity (absolute resource) = <memory:76388, vCores:16> ; Queue's max capacity (absolute resource) = <memory:78848, vCores:56> ;
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T10:37:13.919+0000] {ssh.py:543} INFO - 	 start time: 1796985433828
+[2026-12-11T10:37:13.920+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T10:37:13.920+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170551/
+[2026-12-11T10:37:13.920+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T10:37:13.963+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T10:37:13.963+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-fcddc593-6bbe-4257-befb-02d101025b5b
+[2026-12-11T10:37:13.963+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-5547cf62-70be-413c-b6f3-268d7d13282c
+[2026-12-11T10:37:13.963+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T10:37:13.963+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T10:37:13.963+0000] {ssh.py:543} INFO - 26/12/11 10:37:13 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T10:37:13.998+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T10:37:13.999+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 08:2026-12-11 08'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T10:37:13.999+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout="'s capacity (absolute resource) = <memory:78848, vCores:56> ; Queue's used capacity (absolute resource) = <memory:76388, vCores:16> ; Queue's max capacity (absolute resource) = <memory:78848, vCores:56> ; \r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796985433828\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170551/\r\n\t user: hadoop\r\n26/12/11 10:37:13 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 10:37:13 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-fcddc593-6bbe-4257-befb-02d101025b5b\r\n26/12/11 10:37:13 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-5547cf62-70be-413c-b6f3-268d7d13282c\r\n26/12/11 10:37:13 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 10:37:13 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 10:37:13 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n"
+ stderr=''
+[2026-12-11T10:37:14.000+0000] {runner.py:446} INFO - Submitted YARN application application_1790248871652_170551
+[2026-12-11T10:37:14.010+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:37:14.296+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170551","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"[Fri Dec 11 10:37:13 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:78848, vCores:56> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 96.88007 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:78848, vCores:56> ; Queue's used capacity (absolute resource) = <memory:76388, vCores:16> ; Queue's max capacity (absolute resource) = <memory:78848, vCores:56> ; ","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985433828,"launchTime":0,"finishedTime":0,"elapsedTime":398,"masterNodeId":"","allocatedMB":0,"allocatedVCores":0,"reservedMB":0,"reservedVCores":0,"runningContainers":0,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":-1,"resourceName":"*","capability":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":1,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:37:14.303+0000] {runner.py:356} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf (applications: application_1790248871652_170551): YARN reports application_1790248871652_170551 as ACCEPTED
+[2026-12-11T10:37:14.312+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:37:14.323+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:37:14.323+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:37:14.323+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:37:14.324+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:37:14.324+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:37:14.327+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:37:14.327+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103714Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+fee6fcd9786a65320be5e17a47143022f9978be4877bb1ace26e5fc58661a0d3
+[2026-12-11T10:37:14.327+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103714Z
+20261211/us-east-1/logs/aws4_request
+8344922510d2d5abe7acc44ae0aec2afd90071f98a48f238025e114502652daf
+[2026-12-11T10:37:14.327+0000] {auth.py:435} DEBUG - Signature:
+24635c6df72851b6bc5154d76c5d1c3290a7545dd423bf241e3fb1a3144bc518
+[2026-12-11T10:37:14.327+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:37:15.443+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'f557edec-dc6f-4498-b293-3ecaca2a1a97', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:37:15 GMT'}
+[2026-12-11T10:37:15.443+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679696646374605924742785677302677227386159672588238946"}'
+[2026-12-11T10:37:15.444+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:37:15.620+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T10:37:15.626+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T10:37:15.634+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T10:37:15.872+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:37:15.872+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:37:16.448+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:37:16.448+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:37:16.462+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:37:16.462+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:37:16.463+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:37:16.463+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103716Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+25b3fb53ef05f99dafab5b750eddc4ca424aa005610e2337707cd51b9adafabc
+[2026-12-11T10:37:16.464+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103716Z
+20261211/us-east-1/logs/aws4_request
+1cbac6ab105fef67fdd1f3bce3104198897defeb32aea8cf02743add37a5a98a
+[2026-12-11T10:37:16.464+0000] {auth.py:435} DEBUG - Signature:
+5c84fc19a18e984b726c6e4bd9e34592d1bac5958d75945cc6b370d424efc130
+[2026-12-11T10:37:16.464+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:37:17.173+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '6324daf1-da15-4ba2-a9f7-51b02254cd81', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:37:17 GMT'}
+[2026-12-11T10:37:17.173+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380385277451994308885519333037442818"}'
+[2026-12-11T10:37:17.174+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:37:25.873+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:37:35.874+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:37:45.875+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:37:55.876+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:37:56.877+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:37:57.879+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:37:58.880+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:37:59.881+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:00.882+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:01.883+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:02.883+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:03.884+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:04.885+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:05.887+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:06.888+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:07.889+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:08.889+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:09.890+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 38, 9, 311978, tzinfo=Timezone('UTC'))
+[2026-12-11T10:38:09.890+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 18) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 38, 9, 311978, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:38:12.828+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:38:12.844+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:38:12.846+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:38:12.852+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:38:12.856+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:38:12.857+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:38:12.857+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:38:12.857+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:38:12.858+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:38:12.859+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:38:12.861+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:38:12.861+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:38:12.861+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:38:12.862+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:38:12.868+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:38:12.874+0000] {standard_task_runner.py:72} INFO - Started process 1003 to run task
+[2026-12-11T10:38:12.876+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1200', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpsf4vpmaj']
+[2026-12-11T10:38:12.877+0000] {standard_task_runner.py:105} INFO - Job 1200: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:38:12.877+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7b80466bde40>]
+[2026-12-11T10:38:12.912+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:38:12.955+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:38:12.968+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:38:12.971+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:38:12.971+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:38:12.971+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:38:12.978+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:38:13.254+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170551","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"[Fri Dec 11 10:37:13 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:78848, vCores:56> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 96.88007 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:78848, vCores:56> ; Queue's used capacity (absolute resource) = <memory:76388, vCores:16> ; Queue's max capacity (absolute resource) = <memory:78848, vCores:56> ; ","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985433828,"launchTime":0,"finishedTime":0,"elapsedTime":59360,"masterNodeId":"","allocatedMB":0,"allocatedVCores":0,"reservedMB":0,"reservedVCores":0,"runningContainers":0,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":-1,"resourceName":"*","capability":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":1,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:38:13.263+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:38:13.272+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:38:13.272+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:38:13.272+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:38:13.273+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:38:13.273+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:38:13.275+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:38:13.275+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103813Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+576c78583d26fbb911bce5097ed1ec809afcb0d1bd5945b3c98001d61b7a828c
+[2026-12-11T10:38:13.275+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103813Z
+20261211/us-east-1/logs/aws4_request
+fafebe6765431ef13246a278cb021af7e28210152ee8073a83c041a72154d972
+[2026-12-11T10:38:13.275+0000] {auth.py:435} DEBUG - Signature:
+5d64942a5dfe4eaecb8b9116ba96c245107b5eff5a040457be370b434b8fdbc8
+[2026-12-11T10:38:13.275+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:38:13.919+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:38:13.919+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:38:14.053+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '5be1b09a-edc8-47c0-a94d-5ba2ac35598f', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:38:13 GMT'}
+[2026-12-11T10:38:14.054+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385256362403467260622211114877321938"}'
+[2026-12-11T10:38:14.055+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:38:14.894+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:38:14.894+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:38:14.908+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:38:14.909+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:38:14.910+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:38:14.910+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103814Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+217cf281e3ec0b85ba027ce0e433a0c1d8da5659f15237cf1c82f0d0e1b306f1
+[2026-12-11T10:38:14.910+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103814Z
+20261211/us-east-1/logs/aws4_request
+583e6b1f6933bec0f02539303987136f104283d98e66b8a969302e3d17f85c76
+[2026-12-11T10:38:14.911+0000] {auth.py:435} DEBUG - Signature:
+acdafad08fffd59984d35a598fc08a0b8222ffc696bb62b017c20e8532cdf98c
+[2026-12-11T10:38:14.911+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:38:15.545+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'fdcef776-d9f6-49af-be5d-fbdf1b555068', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:38:15 GMT'}
+[2026-12-11T10:38:15.545+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939404391041676937030693349526339586"}'
+[2026-12-11T10:38:15.546+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:38:23.921+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:38:33.921+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:38:43.922+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:38:53.923+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:54.924+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:55.924+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:56.925+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:57.928+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:58.929+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:38:59.930+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:00.931+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:01.931+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:02.932+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:03.932+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:04.934+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:05.935+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:06.936+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:07.937+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:08.938+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 39, 8, 262467, tzinfo=Timezone('UTC'))
+[2026-12-11T10:39:08.938+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 19) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 39, 8, 262467, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:39:12.052+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:39:12.065+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:39:12.067+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:39:12.078+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:39:12.078+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:39:12.078+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:39:12.078+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:39:12.079+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:39:12.080+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:39:12.083+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:39:12.083+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:39:12.083+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:39:12.083+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:39:12.083+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:39:12.090+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:39:12.096+0000] {standard_task_runner.py:72} INFO - Started process 1026 to run task
+[2026-12-11T10:39:12.099+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1201', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpc5ekr8rx']
+[2026-12-11T10:39:12.099+0000] {standard_task_runner.py:105} INFO - Job 1201: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:39:12.100+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7556af7d1ee0>]
+[2026-12-11T10:39:12.134+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:39:12.176+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:39:12.189+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:39:12.192+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:39:12.193+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:39:12.193+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:39:12.199+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:39:12.474+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170551","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170551/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985433828,"launchTime":1796985524822,"finishedTime":0,"elapsedTime":118580,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170551_01_000005/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:42149","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":161162,"vcoreSeconds":42,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"161162"},"entry":{"key":"vcores","value":"42"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:39:12.490+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:39:12.499+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:39:12.499+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:39:12.499+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:39:12.500+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:39:12.501+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:39:12.502+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:39:12.502+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103912Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+9d86202b406198773b96c6f745920f0f17c258d8ae25d7b6e11803256dcbada5
+[2026-12-11T10:39:12.502+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103912Z
+20261211/us-east-1/logs/aws4_request
+6d7c9b52fdebb63a04a1e775ec6805ba15f6cbf63c1bf11b6732af25a8d4ed41
+[2026-12-11T10:39:12.502+0000] {auth.py:435} DEBUG - Signature:
+56f610f5b0d67020e574b834294d4a2c7068cd18e05d1494c6c9dd843e596777
+[2026-12-11T10:39:12.502+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:39:12.965+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:39:12.965+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:39:13.273+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'b2ccf688-2474-4ba2-bdb8-86e5b5017003', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:39:13 GMT'}
+[2026-12-11T10:39:13.273+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558494544475120741201212628893959138"}'
+[2026-12-11T10:39:13.273+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:39:14.114+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:39:14.115+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:39:14.129+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:39:14.129+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:39:14.130+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:39:14.130+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T103914Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+646a670113475eb97838ea92db395dc9f720dd7e31c4df2d63223307f2d3d39c
+[2026-12-11T10:39:14.130+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T103914Z
+20261211/us-east-1/logs/aws4_request
+a1aeec2a2e78f6b96dcf31f88e29628ec424d580af92a47f3e3cfe3fab280b3f
+[2026-12-11T10:39:14.130+0000] {auth.py:435} DEBUG - Signature:
+56ed9be21f1d0f44aecfff13c0d33e531beceb58420c136493631b2c57fb156d
+[2026-12-11T10:39:14.131+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:39:14.829+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '6fd4778d-33ac-4b64-9fc5-228ffcc180fe', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:39:14 GMT'}
+[2026-12-11T10:39:14.829+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385256385191718960357975249976820434"}'
+[2026-12-11T10:39:14.830+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:39:22.966+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:39:32.966+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:39:42.968+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:39:52.969+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:53.969+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:54.971+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:55.972+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:56.972+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:57.973+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:58.975+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:39:59.976+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:00.976+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:01.977+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:02.978+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:03.979+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:04.981+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:05.982+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:06.983+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:07.984+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 40, 7, 489713, tzinfo=Timezone('UTC'))
+[2026-12-11T10:40:07.984+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 20) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 40, 7, 489713, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:40:10.247+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:40:10.260+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:40:10.262+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:40:10.269+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:40:10.273+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:40:10.273+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:40:10.273+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:40:10.273+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:40:10.273+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:40:10.277+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:40:10.277+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:40:10.277+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:40:10.277+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:40:10.277+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:40:10.284+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:40:10.289+0000] {standard_task_runner.py:72} INFO - Started process 1049 to run task
+[2026-12-11T10:40:10.292+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1202', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpjmnmi1r4']
+[2026-12-11T10:40:10.293+0000] {standard_task_runner.py:105} INFO - Job 1202: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:40:10.293+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x71ca5e925e40>]
+[2026-12-11T10:40:10.327+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:40:10.370+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:40:10.382+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:40:10.386+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:40:10.389+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:40:10.389+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:40:10.397+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:40:10.676+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170551","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170551/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985433828,"launchTime":1796985524822,"finishedTime":0,"elapsedTime":176785,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170551_01_000005/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:42149","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":19328,"allocatedVCores":4,"reservedMB":0,"reservedVCores":0,"runningContainers":4,"memorySeconds":738090,"vcoreSeconds":178,"queueUsagePercentage":26.398602,"clusterUsagePercentage":26.398602,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"738090"},"entry":{"key":"vcores","value":"178"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":0,"resourceName":"ip-10-0-3-101.ec2.internal","capability":{"memory":5632,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":5632},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":2,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}},{"priority":0,"allocationRequestId":0,"resourceName":"/default-rack","capability":{"memory":5632,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":5632},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":2,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}},{"priority":0,"allocationRequestId":0,"resourceName":"*","capability":{"memory":5632,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":5632},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":4,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":19328,"vCores":4,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":13696,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":19328},{"attributes":{},"maximumAllocation":0,"minimumAllocation":3,"name":"vcores","resourceType":"COUNTABLE","units":"","value":4}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":22528,"vCores":4,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":22528},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":4}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:40:10.682+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:40:10.693+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:40:10.694+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:40:10.694+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:40:10.695+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:40:10.695+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:40:10.696+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:40:10.696+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T104010Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+4d40a30a9da6697edb7656ef8ebefaa2f430e7398f603a0cfed2ea20c1bcd59b
+[2026-12-11T10:40:10.696+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T104010Z
+20261211/us-east-1/logs/aws4_request
+c319bc993922e2b8c060a82838c441916de25e20f068473429f112634abbeb95
+[2026-12-11T10:40:10.697+0000] {auth.py:435} DEBUG - Signature:
+51ea0b9f2b7fa3871cecc6fb9075e8ed8dc7b379eaa4be1eaaeb4783fe08b1f9
+[2026-12-11T10:40:10.697+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:40:11.461+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '0ae08029-3302-45e7-99c4-4cb2dba536c2', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:40:11 GMT'}
+[2026-12-11T10:40:11.462+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939404434241432175139860249936134146"}'
+[2026-12-11T10:40:11.462+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:40:12.008+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:40:12.008+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:40:12.268+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:40:12.268+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:40:12.284+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:40:12.284+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:40:12.285+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:40:12.286+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T104012Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+f9b1146dd7d96474454759d3dc38ebf7224745e74b3357fdd4e66158ab107f73
+[2026-12-11T10:40:12.286+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T104012Z
+20261211/us-east-1/logs/aws4_request
+fbb3c64e4f764c333ffd1afd5e55bdfa6a5940a4b3ec8e8a3a5c7be6fcb9250e
+[2026-12-11T10:40:12.286+0000] {auth.py:435} DEBUG - Signature:
+73ed54e06c42f0bf8deebbad75b957a7d5eeca947010d66d238829df75116ee6
+[2026-12-11T10:40:12.286+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:40:12.918+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '725217ea-ae3a-4b61-bf99-6da6344aca21', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:40:12 GMT'}
+[2026-12-11T10:40:12.918+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558494569388664031819494715687961570"}'
+[2026-12-11T10:40:12.918+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:40:22.010+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:40:32.010+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:40:42.011+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:40:52.012+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:53.013+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:54.014+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:55.015+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:56.015+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:57.016+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:58.017+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:40:59.018+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:00.020+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:01.021+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:02.022+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:03.024+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:04.025+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:05.027+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:06.028+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 41, 5, 682198, tzinfo=Timezone('UTC'))
+[2026-12-11T10:41:06.028+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 21) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 41, 5, 682198, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:41:08.478+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:41:08.491+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:41:08.493+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:41:08.499+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:41:08.499+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:41:08.499+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:41:08.502+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:41:08.503+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:41:08.504+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:41:08.505+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:41:08.506+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:41:08.506+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:41:08.507+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:41:08.507+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:41:08.513+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:41:08.519+0000] {standard_task_runner.py:72} INFO - Started process 1072 to run task
+[2026-12-11T10:41:08.521+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1203', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp1ym0vrzf']
+[2026-12-11T10:41:08.522+0000] {standard_task_runner.py:105} INFO - Job 1203: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:41:08.523+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7f38d5c91e40>]
+[2026-12-11T10:41:08.554+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:41:08.593+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:41:08.606+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:41:08.609+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:41:08.609+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:41:08.609+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:41:08.616+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:41:08.896+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170551","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170551/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985433828,"launchTime":1796985524822,"finishedTime":0,"elapsedTime":235005,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170551_01_000005/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:42149","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":30592,"allocatedVCores":6,"reservedMB":0,"reservedVCores":0,"runningContainers":6,"memorySeconds":2025932,"vcoreSeconds":439,"queueUsagePercentage":41.78322,"clusterUsagePercentage":41.78322,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2025932"},"entry":{"key":"vcores","value":"439"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":30592,"vCores":6,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":24960,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":30592},{"attributes":{},"maximumAllocation":0,"minimumAllocation":5,"name":"vcores","resourceType":"COUNTABLE","units":"","value":6}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:41:08.905+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T10:41:08.915+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255
+[2026-12-11T10:41:08.915+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:41:08.915+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:41:08.916+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:41:08.917+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:41:08.918+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:41:08.918+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T104108Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e437c4cb2b0432ed71f74124e40f4f45eb5c1be8ee18f8c24164200b61d8b8d3
+[2026-12-11T10:41:08.918+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T104108Z
+20261211/us-east-1/logs/aws4_request
+93adc1cda7f76350c2f103991b2143031a3bd353705f2964e86b17895489c5a4
+[2026-12-11T10:41:08.918+0000] {auth.py:435} DEBUG - Signature:
+b574243bb91134ff215645092e4e09f0c5eddece20097c2d8864e5486b4ff33e
+[2026-12-11T10:41:08.918+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:41:09.695+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '9cb82aed-34b8-4e8d-a527-33b6e5b8c580', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:41:09 GMT'}
+[2026-12-11T10:41:09.695+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380385352123715409022335510032418562"}'
+[2026-12-11T10:41:09.696+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:41:10.060+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T10:41:10.060+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:41:10.539+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T10:41:10.540+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:41:10.555+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:41:10.555+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:41:10.556+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:41:10.556+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T104110Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+052259e4586d4a2505dd6461fdb3f5899c3ae0b971c72d667e8ba8a0734b2a65
+[2026-12-11T10:41:10.556+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T104110Z
+20261211/us-east-1/logs/aws4_request
+7dcc9fba17f42def48005b45d1e05e1bc35786090bf83b44b371e1193064ddb5
+[2026-12-11T10:41:10.556+0000] {auth.py:435} DEBUG - Signature:
+b52ef331ca0f2d3de97cf38fb47d7668dfc877677bc262901079dea0f6d2e597
+[2026-12-11T10:41:10.557+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:41:11.221+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'f408d9ce-42bf-47d2-86fa-3435e6e3ac88', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:41:11 GMT'}
+[2026-12-11T10:41:11.221+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385256428476099005840166261335524050"}'
+[2026-12-11T10:41:11.222+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:41:20.061+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:41:30.062+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:41:40.062+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T10:41:50.063+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:51.064+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:52.066+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:53.067+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:54.068+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:55.069+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:56.070+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:57.070+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:58.071+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:41:59.072+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:42:00.072+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:42:01.074+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:42:02.074+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:42:03.075+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T10:42:04.076+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 10, 42, 3, 905167, tzinfo=Timezone('UTC'))
+[2026-12-11T10:42:04.076+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/manual__2026-12-11T10:01:33.076167+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/3 (ID 22) fired: TriggerEvent<DateTime(2026, 12, 11, 10, 42, 3, 905167, tzinfo=Timezone('UTC'))>
+[2026-12-11T10:42:06.647+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T10:42:06.660+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T10:42:06.662+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T10:42:06.671+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:42:06.671+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T10:42:06.671+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:42:06.671+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T10:42:06.671+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:42:06.674+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T10:42:06.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T10:42:06.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T10:42:06.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T10:42:06.675+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [queued]>
+[2026-12-11T10:42:06.675+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T10:42:06.682+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 10:01:33.076167+00:00
+[2026-12-11T10:42:06.688+0000] {standard_task_runner.py:72} INFO - Started process 1095 to run task
+[2026-12-11T10:42:06.690+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'manual__2026-12-11T10:01:33.076167+00:00', '--job-id', '1204', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpe3be74bv']
+[2026-12-11T10:42:06.691+0000] {standard_task_runner.py:105} INFO - Job 1204: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T10:42:06.692+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x786d864a9e40>]
+[2026-12-11T10:42:06.724+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job manual__2026-12-11T10:01:33.076167+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T10:42:06.762+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T10:42:06.776+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T10:42:06.779+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T10:42:06.779+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T10:42:06.780+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T10:42:06.786+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf
+[2026-12-11T10:42:07.071+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170543","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170543/","diagnostics":"User class threw exception: org.apache.spark.SparkException: Job 6 cancelled \n\tat org.apache.spark.scheduler.DAGScheduler.failJobAndIndependentStages(DAGScheduler.scala:3083)\n\tat org.apache.spark.scheduler.DAGScheduler.handleJobCancellation(DAGScheduler.scala:2958)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.doOnReceive(DAGScheduler.scala:3254)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3235)\n\tat org.apache.spark.scheduler.DAGSchedulerEventProcessLoop.onReceive(DAGScheduler.scala:3224)\n\tat org.apache.spark.util.EventLoop$$anon$1.run(EventLoop.scala:49)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.checkNoFailures(AdaptiveExecutor.scala:175)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.doRun(AdaptiveExecutor.scala:97)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.tryRunningAndGetFuture(AdaptiveExecutor.scala:75)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveExecutor.execute(AdaptiveExecutor.scala:59)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.$anonfun$getFinalPhysicalPlan$1(AdaptiveSparkPlanExec.scala:304)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.getFinalPhysicalPlan(AdaptiveSparkPlanExec.scala:303)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.withFinalPlanUpdate(AdaptiveSparkPlanExec.scala:610)\n\tat org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanExec.executeCollect(AdaptiveSparkPlanExec.scala:572)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1(Dataset.scala:3662)\n\tat org.apache.spark.sql.Dataset.$anonfun$count$1$adapted(Dataset.scala:3661)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$2(Dataset.scala:4392)\n\tat org.apache.spark.sql.execution.QueryExecution$.withInternalError(QueryExecution.scala:732)\n\tat org.apache.spark.sql.Dataset.$anonfun$withAction$1(Dataset.scala:4390)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.executeQuery$1(SQLExecution.scala:158)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$10(SQLExecution.scala:221)\n\tat org.apache.spark.sql.catalyst.QueryPlanningTracker$.withTracker(QueryPlanningTracker.scala:108)\n\tat org.apache.spark.sql.execution.SQLExecution$.withTracker(SQLExecution.scala:385)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$9(SQLExecution.scala:221)\n\tat org.apache.spark.sql.execution.SQLExecution$.withSQLConfPropagated(SQLExecution.scala:406)\n\tat org.apache.spark.sql.execution.SQLExecution$.$anonfun$withNewExecutionId$1(SQLExecution.scala:220)\n\tat org.apache.spark.sql.SparkSession.withActive(SparkSession.scala:901)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:83)\n\tat org.apache.spark.sql.execution.SQLExecution$.withNewExecutionId(SQLExecution.scala:74)\n\tat org.apache.spark.sql.Dataset.withAction(Dataset.scala:4390)\n\tat org.apache.spark.sql.Dataset.count(Dataset.scala:3661)\n\tat com.gameram.batch.games.GameRegionCounts$.preProcessData(GameRegionCounts.scala:97)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:53)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985185953,"launchTime":1796985307417,"finishedTime":1796985345904,"elapsedTime":159951,"amContainerLogs":"http://ip-10-0-3-98.ec2.internal:8042/node/containerlogs/container_1790248871652_170543_01_000006/hadoop","amHostHttpAddress":"ip-10-0-3-98.ec2.internal:8042","amRPCAddress":"ip-10-0-3-98.ec2.internal:37583","masterNodeId":"ip-10-0-3-98.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":338316,"vcoreSeconds":82,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"338316"},"entry":{"key":"vcores","value":"82"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170551","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"SUCCEEDED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170551/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf","priority":0,"startedTime":1796985433828,"launchTime":1796985524822,"finishedTime":1796985672503,"elapsedTime":238675,"amContainerLogs":"http://ip-10-0-3-115.ec2.internal:8042/node/containerlogs/container_1790248871652_170551_01_000005/hadoop","amHostHttpAddress":"ip-10-0-3-115.ec2.internal:8042","amRPCAddress":"ip-10-0-3-115.ec2.internal:42149","masterNodeId":"ip-10-0-3-115.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":2144473,"vcoreSeconds":463,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2144473"},"entry":{"key":"vcores","value":"463"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T10:42:07.081+0000] {runner.py:356} INFO - Spark job transition monitoring -> succeeded for tag gameregioncounts-2612111001-ba7ef07c41d945d4a575f04d3c0246bf (applications: application_1790248871652_170551): YARN application application_1790248871652_170551 finished successfully
+[2026-12-11T10:42:07.097+0000] {__init__.py:77} DEBUG - Lineage called with inlets: [], outlets: []
+[2026-12-11T10:42:07.102+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T10:42:07.102+0000] {taskinstance.py:352} INFO - Marking task as SUCCESS. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=manual__2026-12-11T10:01:33.076167+00:00, execution_date=20261211T100133, start_date=20261211T103255, end_date=20261211T104207
+[2026-12-11T10:42:07.106+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T10:42:07.107+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:42:07.107+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:42:07.108+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:42:07.108+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T104207Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2b2608255ec59ed98e69fc339c1e5701efc80c26b1b640c650d1a48281375a6d
+[2026-12-11T10:42:07.108+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T104207Z
+20261211/us-east-1/logs/aws4_request
+148f283ead5465b4b9a56cfd396084bb88fef3c023bbfa6faba6be1a95145f06
+[2026-12-11T10:42:07.108+0000] {auth.py:435} DEBUG - Signature:
+391c43c478b0ee14e28eb83d5716afa6ca28ebfc1ce0e970974e9dbb6f9086ab
+[2026-12-11T10:42:07.108+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:42:07.779+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'db2e7c18-34d5-4d9e-94c6-b1afbf3dc1b4', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:42:07 GMT'}
+[2026-12-11T10:42:07.779+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385256449787043354006853201346691794"}'
+[2026-12-11T10:42:07.780+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T10:42:08.706+0000] {local_task_job_runner.py:266} INFO - Task exited with return code 0
+[2026-12-11T10:42:08.707+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T10:42:08.724+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T10:42:08.724+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T10:42:08.725+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T10:42:08.725+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T104208Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+cc943a27ffb08b64c6b9c456691c73de290a894c9e40181a4805eabdfd8cd4fd
+[2026-12-11T10:42:08.725+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T104208Z
+20261211/us-east-1/logs/aws4_request
+f420a0a69afdbc04b14b95b6aa5e201993bee2d9fadc287d2d710c783dc0d4b5
+[2026-12-11T10:42:08.726+0000] {auth.py:435} DEBUG - Signature:
+b174976eb05479532fbcacc8f5f5ff534fdc3666546ac421faeacb14fb8f0c63
+[2026-12-11T10:42:08.726+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T10:42:09.492+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '167e45a2-4b69-4591-b0df-ae6a7b8e7ecf', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 10:42:09 GMT'}
+[2026-12-11T10:42:09.493+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388955292982644169976425825769095426"}'
+[2026-12-11T10:42:09.493+0000] {retryhandler.py:211} DEBUG - No retry needed.
+
+'''
+
+
+A:
+
+• The log shows a failed Spark application followed by a successful replacement under the same tag. I’ll record that separately from the ApplicationMaster attempt-count check.
+
+• **E2E #3 passed for the Spark runner’s retry behavior.** YARN reported `application_1790248871652_170543` as `FINISHED/FAILED`. The runner waited for the next poll, confirmed there were no active apps under the tag, then submitted `application_1790248871652_170551` under that same tag. The replacement reached `FINISHED/SUCCEEDED`, and Airflow marked the task `SUCCESS` at **10:42:07 UTC**.
+
+Both Spark submissions happened within **Airflow task try 3**. The first app’s `Job 6 cancelled` message came from Spark’s diagnostics. The runner log shows no kill request. During the replacement, YARN returned both application records, but only one was active, so the duplicate guard correctly allowed monitoring to continue.
+
+The first app’s ApplicationMaster container shows attempt `01`. The full AM attempt count is the one remaining check for #3. [E2E-06](/workspace/data/.local/MLDE-667-af-spark.md:408)
+
+
+Q:
+
+› So, no surprises?
+
+
+A:
+
+• No surprises in the runner. It waited for the first app to reach `FINISHED/FAILED`, submitted one replacement under the same tag, and marked the task successful when the replacement finished. The full YARN ApplicationMaster attempt count is the only #3 check this log leaves open.
+
+
+Q:
+
+› I don't understand this: 'The full YARN ApplicationMaster attempt count is the
+  only #3 check this log leaves open.' Explain please
+
+
+A:
+
+• There are two retry counters here. **The Spark runner** retries by submitting a new YARN application with a new ID. **YARN** can retry the ApplicationMaster within the same application ID.
+
+The log confirms the runner’s retry: `…170543` failed and `…170551` succeeded. It also shows `spark.yarn.maxAppAttempts=1` on the command and an ApplicationMaster container from attempt `01` for `…170543`. That’s consistent with a single ApplicationMaster attempt. To verify the count directly, we’d need YARN’s attempt history for `…170543`.
+
+That’s a separate check in the test plan. The runner’s retry behavior is already verified.
+
+
+Q:
+
+› Why do we need to check yarn retries for spark app?
+
+
+A:
+
+• We only need that check if we want to verify that YARN honored `spark.yarn.maxAppAttempts=1`. The reason we set it was to let Airflow handle retries after a driver failure. If YARN restarts the driver under the same application ID, Airflow may never see the original failure.
+
+For **test #3’s main goal**, we already have enough evidence. Airflow saw a terminal failure, submitted a new application, and marked the task successful when the replacement finished. I’d treat the YARN attempt count as a separate configuration check.
+
+
+Q:
+
+› I think we should make a note about yarn retries, but pay any attention or even mention it only if there are evidence that it exceeds value '1'
+
+
+A:
+
+• I’ll update the E2E notes so the YARN attempt count is called out only when there’s evidence it exceeded one.
+
+• Updated the notes to flag YARN retries only when there’s evidence of more than one ApplicationMaster attempt under the same application ID. [ATT-01](/workspace/data/.local/MLDE-667-af-spark.md:307)
+
+E2E #3 is recorded as **passed**. [E2E-06](/workspace/data/.local/MLDE-667-af-spark.md:410)
+
+
+Q:
+
+› Great, thanks!
+
+
+A:
+
+• You’re welcome!
+
+
+Q:
+
+› For test#4 we need to add some temporary condition to the job 'object GameRegionCounts extends SparkApp'. I'm thinking that if I put file 's3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker' on S3 and check if it exist in the loop inside job, then I can control how long job 'RUNNING' by removing this file?
+
+
+A:
+
+• I’ll check where the Spark driver could wait on the marker and how to time its removal so test #4 exercises cancellation.
+
+• Yes. Put the wait loop in the `GameRegionCounts` driver before it loads data. Use the existing `getFs(markerUri)` to initialize Spark and check whether the marker exists every 5–10 seconds. Let S3 access errors surface so they can’t be mistaken for marker removal. S3 provides strong consistency for deletes. [SparkApp.getFs](/workspace/data/etl/src/main/scala/com/gameram/SparkApp.scala:40) · [S3 consistency](https://aws.amazon.com/s3/consistency/)
+
+For **test #4**, create the marker before submission and leave it in place until YARN reports the first application **`KILLED`**. Then remove it. The replacement can proceed even if its driver has already started waiting. The execution timeout starts when the runner first observes `RUNNING`, so use the YARN status to decide when to remove the marker.
+
+I recorded the procedure in [E2E-07](/workspace/data/.local/MLDE-667-af-spark.md#e2e-07--use-an-s3-marker-to-hold-the-driver-for-run-4).
+
+
+Q:
+
+› OK, good. Please add the waiting loop to the job code
+
+
+A:
+
+• I’ll add the wait loop to `GameRegionCounts`. It will read the marker URI from an opt-in driver environment variable, so you can enable it for test #4 through `spark-submit`.
+
+
+Q:
+
+› no, this is the moment when hardcoding is better
+
+
+A:
+
+• I’ll hardcode the marker URI in the temporary loop and remove the environment-variable switch. That lets you run the test with the existing DAG arguments.
+
+• Added the temporary wait loop to [GameRegionCounts.scala](/workspace/data/etl/src/main/scala/com/gameram/batch/games/GameRegionCounts.scala:68). Before loading data, the driver checks the hardcoded S3 marker every five seconds and proceeds once it’s absent. The existing DAG arguments are enough to run the test.
+
+Scala compilation and Scalafmt passed. The loop hasn’t been tested against live S3 yet.
+
+
+Q:
+
+› OK, test#4 logs: '''32d000e3ec4f
+*** Reading remote log from Cloudwatch log_group: mwaa-local-v2.10.3-v.fedulov-Task log_stream: dag_id=games_opensearch/run_id=scheduled__2026-12-11T09_50_00+00_00/task_id=emr_GameRegionCounts__tg.run_spark_job/attempt=1.log.
+[2026-12-11T11:47:46.725+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:47:46.738+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:47:46.740+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:47:46.747+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:47:46.751+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:47:46.752+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:47:46.752+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:47:46.752+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:47:46.754+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:47:46.754+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:47:46.756+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:47:46.756+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:47:46.758+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:47:46.758+0000] {taskinstance.py:2866} INFO - Starting attempt 1 of 2
+[2026-12-11T11:47:46.769+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:47:46.776+0000] {standard_task_runner.py:72} INFO - Started process 1417 to run task
+[2026-12-11T11:47:46.779+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1218', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmppz2s571r']
+[2026-12-11T11:47:46.780+0000] {standard_task_runner.py:105} INFO - Job 1218: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:47:46.780+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7371f4869e40>]
+[2026-12-11T11:47:46.823+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:47:46.849+0000] {taskinstance.py:2384} DEBUG - Clearing XCom data
+[2026-12-11T11:47:46.873+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:47:46.884+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:47:46.889+0000] {taskinstance.py:3132} INFO - Exporting env vars: AIRFLOW_CTX_DAG_OWNER='***' AIRFLOW_CTX_DAG_ID='games_opensearch' AIRFLOW_CTX_TASK_ID='emr_GameRegionCounts__tg.run_spark_job' AIRFLOW_CTX_EXECUTION_DATE='2026-12-11T09:50:00+00:00' AIRFLOW_CTX_TRY_NUMBER='1' AIRFLOW_CTX_DAG_RUN_ID='scheduled__2026-12-11T09:50:00+00:00'
+[2026-12-11T11:47:46.889+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:47:46.890+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:47:46.890+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:47:46.906+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:47:47.177+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{}}
+[2026-12-11T11:47:47.182+0000] {runner.py:356} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: none): No active or successful YARN application. Submitting Spark attempt 1
+[2026-12-11T11:47:47.189+0000] {runner.py:409} INFO - Submitting Spark attempt 1 on 10.0.3.226 with tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:47:47.242+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T11:47:47.279+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T11:47:47.279+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T11:47:47.420+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0xee69e650
+[2026-12-11T11:47:47.420+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T11:47:47.566+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T11:47:47.567+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T11:47:47.697+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T11:47:47.698+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T11:47:47.847+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T11:47:47.848+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T11:47:47.848+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T11:47:47.848+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T11:47:47.848+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T11:47:47.849+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T11:47:47.849+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T11:47:48.165+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T11:47:48.165+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T11:47:48.165+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T11:47:48.165+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T11:47:48.165+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T11:47:48.337+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T11:47:48.337+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T11:47:48.338+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T11:47:48.338+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 09:2026-12-11 09'
+[2026-12-11T11:47:48.339+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 09:2026-12-11 09'
+[2026-12-11T11:47:48.339+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T11:47:48.481+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T11:47:48.481+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T11:47:48.482+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T11:47:48.656+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T11:47:48.657+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T11:47:48.809+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T11:47:48.945+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T11:47:48.945+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T11:47:50.664+0000] {ssh.py:543} INFO - 26/12/11 11:47:50 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T11:47:50.754+0000] {ssh.py:543} INFO - 26/12/11 11:47:50 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T11:47:50.808+0000] {ssh.py:543} INFO - 26/12/11 11:47:50 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T11:47:51.239+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO Configuration: resource-types.xml not found
+[2026-12-11T11:47:51.240+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T11:47:51.254+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T11:47:51.255+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T11:47:51.255+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO Client: Setting up container launch context for our AM
+[2026-12-11T11:47:51.260+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T11:47:51.266+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 INFO Client: Preparing resources for our AM container
+[2026-12-11T11:47:51.297+0000] {ssh.py:543} INFO - 26/12/11 11:47:51 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T11:47:51.805+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T11:47:51.815+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T11:47:51.827+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T11:47:53.011+0000] {ssh.py:543} INFO - 26/12/11 11:47:52 INFO Client: Uploading resource file:/mnt/tmp/spark-bb3b8ddd-166f-41c4-b271-0ce474417519/__spark_libs__8030891329455196713.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170639/__spark_libs__8030891329455196713.zip
+[2026-12-11T11:47:54.585+0000] {ssh.py:543} INFO - 26/12/11 11:47:54 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T11:47:54.586+0000] {ssh.py:543} INFO - 26/12/11 11:47:54 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T11:47:54.645+0000] {ssh.py:543} INFO - 26/12/11 11:47:54 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T11:47:54.652+0000] {ssh.py:543} INFO - 26/12/11 11:47:54 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T11:47:54.653+0000] {ssh.py:543} INFO - 26/12/11 11:47:54 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T11:47:54.700+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T11:47:54.700+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T11:47:54.701+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T11:47:55.148+0000] {ssh.py:543} INFO - 26/12/11 11:47:55 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170639/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T11:47:56.854+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T11:47:56.859+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T11:47:56.866+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T11:47:57.084+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170639/hudi-defaults.conf
+[2026-12-11T11:47:57.220+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO Client: Uploading resource file:/mnt/tmp/spark-bb3b8ddd-166f-41c4-b271-0ce474417519/__spark_conf__6778689943185505653.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170639/__spark_conf__.zip
+[2026-12-11T11:47:57.268+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T11:47:57.269+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T11:47:57.269+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T11:47:57.269+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T11:47:57.269+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T11:47:57.294+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO Client: Submitting application application_1790248871652_170639 to ResourceManager
+[2026-12-11T11:47:57.318+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO YarnClientImpl: Submitted application application_1790248871652_170639
+[2026-12-11T11:47:57.318+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO Client: Application report for application_1790248871652_170639 (state: ACCEPTED)
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO Client:
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 diagnostics: AM container is launched, waiting for AM container to Register with RM
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 start time: 1796989677218
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/
+[2026-12-11T11:47:57.319+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T11:47:57.362+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T11:47:57.362+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-504851f5-2872-41e0-ab6f-5b02aa35ed73
+[2026-12-11T11:47:57.362+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-bb3b8ddd-166f-41c4-b271-0ce474417519
+[2026-12-11T11:47:57.363+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T11:47:57.363+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T11:47:57.363+0000] {ssh.py:543} INFO - 26/12/11 11:47:57 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T11:47:57.399+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T11:47:57.401+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 09:2026-12-11 09'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T11:47:57.401+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout='on report for application_1790248871652_170639 (state: ACCEPTED)\r\n26/12/11 11:47:57 INFO Client: \r\n\t client token: N/A\r\n\t diagnostics: AM container is launched, waiting for AM container to Register with RM\r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796989677218\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/\r\n\t user: hadoop\r\n26/12/11 11:47:57 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 11:47:57 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-504851f5-2872-41e0-ab6f-5b02aa35ed73\r\n26/12/11 11:47:57 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-bb3b8ddd-166f-41c4-b271-0ce474417519\r\n26/12/11 11:47:57 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 11:47:57 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 11:47:57 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n'
+ stderr=''
+[2026-12-11T11:47:57.401+0000] {runner.py:446} INFO - Submitted YARN application application_1790248871652_170639
+[2026-12-11T11:47:57.411+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:47:57.501+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T11:47:57.704+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"AM container is launched, waiting for AM container to Register with RM","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":405,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":2432,"allocatedVCores":1,"reservedMB":0,"reservedVCores":0,"runningContainers":1,"memorySeconds":2,"vcoreSeconds":0,"queueUsagePercentage":3.3216782,"clusterUsagePercentage":3.3216782,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:47:57.712+0000] {runner.py:356} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: application_1790248871652_170639): YARN reports application_1790248871652_170639 as ACCEPTED
+[2026-12-11T11:47:57.720+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:47:57.729+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:47:57.729+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:47:57.729+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:47:57.730+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:47:57.730+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:47:57.732+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:47:57.732+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114757Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e341d47a831618a09cb6435ec21fcc4a3aa68f3dc1af6c595ac49aa1448ec6f2
+[2026-12-11T11:47:57.732+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114757Z
+20261211/us-east-1/logs/aws4_request
+477371760ae4c02bddae2c0b22d6f760ae6f57d7938a93d9d12e7e360842fee6
+[2026-12-11T11:47:57.732+0000] {auth.py:435} DEBUG - Signature:
+258bbd74a02292cc6bfa2ef60075325a6e44668b044611de388d82f7f32b50d7
+[2026-12-11T11:47:57.732+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:47:58.362+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:47:58.362+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:47:58.532+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '87234c00-fd45-445b-acbe-ce96c1996eb6', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 11:47:58 GMT'}
+[2026-12-11T11:47:58.532+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T11:47:58.534+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '87234c00-fd45-445b-acbe-ce96c1996eb6', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 11:47:58 GMT'}
+[2026-12-11T11:47:58.534+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T11:47:58.535+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:47:58.690+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:47:58.690+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:47:58.692+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:47:58.692+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114758Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e341d47a831618a09cb6435ec21fcc4a3aa68f3dc1af6c595ac49aa1448ec6f2
+[2026-12-11T11:47:58.692+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114758Z
+20261211/us-east-1/logs/aws4_request
+a5533be08a9e6b723e712588d45fe4542e18148dfe749577627862ebca8b1120
+[2026-12-11T11:47:58.692+0000] {auth.py:435} DEBUG - Signature:
+374d2c4eb6dc053b1c60d3a5e9ac0f6a2c56e43d0a33137101b22a50f13c5728
+[2026-12-11T11:47:58.692+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:47:58.875+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '88d20b1a-b4b3-44e7-b924-3020c0fa42b0', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:47:58 GMT'}
+[2026-12-11T11:47:58.875+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380386694785744892700523535286667010"}'
+[2026-12-11T11:47:58.875+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:47:59.765+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:47:59.766+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:47:59.780+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:47:59.781+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:47:59.782+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:47:59.783+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114759Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+40361e74389c46566d67a92b41f58f2378bcfc9b80bc7237784661a588ee5dbf
+[2026-12-11T11:47:59.783+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114759Z
+20261211/us-east-1/logs/aws4_request
+a73fa9e37e154519e770c3d98a416cde8c40d1ab79c8633a94e06230c0ce137f
+[2026-12-11T11:47:59.783+0000] {auth.py:435} DEBUG - Signature:
+7139ebfbd590f86277c5aa9342e4f9212544ad50a24696ffd3c7a7ec952f128b
+[2026-12-11T11:47:59.783+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:48:00.442+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '666a1ce0-1a7e-4828-8095-0a7f63ff87f6', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:48:00 GMT'}
+[2026-12-11T11:48:00.443+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388959164178307371910718738694930690"}'
+[2026-12-11T11:48:00.443+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:48:08.362+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:48:18.363+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:48:28.364+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:48:38.366+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:39.367+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:40.367+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:41.368+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:42.369+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:43.370+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:44.371+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:45.372+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:46.374+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:47.375+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:48.375+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:49.376+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:50.376+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:51.378+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:52.379+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:48:53.380+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 48, 52, 719428, tzinfo=Timezone('UTC'))
+[2026-12-11T11:48:53.380+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 23) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 48, 52, 719428, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:48:55.866+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:48:55.878+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:48:55.879+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:48:55.892+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:48:55.893+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:48:55.893+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:48:55.893+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:48:55.893+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:48:55.895+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:48:55.895+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:48:55.895+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:48:55.897+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:48:55.897+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:48:55.897+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:48:55.904+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:48:55.909+0000] {standard_task_runner.py:72} INFO - Started process 1442 to run task
+[2026-12-11T11:48:55.912+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1219', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpf6o6juwp']
+[2026-12-11T11:48:55.913+0000] {standard_task_runner.py:105} INFO - Job 1219: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:48:55.913+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x720768a8de40>]
+[2026-12-11T11:48:55.947+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:48:55.987+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:48:56.000+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:48:56.003+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:48:56.003+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:48:56.004+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:48:56.009+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:48:56.314+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":59008,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":271324,"vcoreSeconds":80,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"271324"},"entry":{"key":"vcores","value":"80"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:48:56.333+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:48:56.341+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:48:56.342+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:48:56.342+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:48:56.343+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:48:56.343+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:48:56.344+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:48:56.344+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114856Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+8435ec9ae3799293cb4bb10fb048aa516741fc206312b93485e0238063d5d1e5
+[2026-12-11T11:48:56.344+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114856Z
+20261211/us-east-1/logs/aws4_request
+51b3aaf154e816692848930691ee50e2b2b30dd0a1062e3aaaf1b9b43b47796d
+[2026-12-11T11:48:56.344+0000] {auth.py:435} DEBUG - Signature:
+b2cc91046266702fb3a09469bf14888956d202a06e1fcb9d6ad12915e1d5f7cc
+[2026-12-11T11:48:56.344+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:48:57.000+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '3adfb0da-060e-4ec7-8457-0069b17a4fab', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:48:56 GMT'}
+[2026-12-11T11:48:57.000+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496541234927408111829990336627682"}'
+[2026-12-11T11:48:57.000+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:48:57.406+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:48:57.406+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:48:57.850+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:48:57.850+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:48:57.867+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:48:57.868+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:48:57.869+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:48:57.869+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114857Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+29412058a2ef201b5239ce08167401444c0dfe82c9cb09f4ed7ac71dd051c5a5
+[2026-12-11T11:48:57.870+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114857Z
+20261211/us-east-1/logs/aws4_request
+73f396fb61864b293b409d374f3761c24bd8fc73824ba5eeaa4ad2f207c1648e
+[2026-12-11T11:48:57.870+0000] {auth.py:435} DEBUG - Signature:
+f722adb803250e93f32e7b9a9e1e30c02bccaf08399bd2b76bbfb687f15e6ca0
+[2026-12-11T11:48:57.870+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:48:58.598+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '84330579-b7ad-4bb1-8424-1fdecb14e5e2', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:48:58 GMT'}
+[2026-12-11T11:48:58.598+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679696646374605924742787324276722950278438387581976674"}'
+[2026-12-11T11:48:58.598+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:49:07.407+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:49:17.408+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:49:27.409+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:49:37.411+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:38.411+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:39.412+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:40.412+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:41.413+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:42.414+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:43.415+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:44.417+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:45.418+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:46.419+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:47.420+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:48.421+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:49.422+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:50.423+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:49:51.425+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 49, 51, 332535, tzinfo=Timezone('UTC'))
+[2026-12-11T11:49:51.425+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 24) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 49, 51, 332535, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:49:54.249+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:49:54.263+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:49:54.265+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:49:54.275+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:49:54.275+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:49:54.275+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:49:54.275+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:49:54.276+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:49:54.277+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:49:54.279+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:49:54.280+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:49:54.280+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:49:54.280+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:49:54.280+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:49:54.287+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:49:54.292+0000] {standard_task_runner.py:72} INFO - Started process 1465 to run task
+[2026-12-11T11:49:54.295+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1220', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpdwqtn6kn']
+[2026-12-11T11:49:54.296+0000] {standard_task_runner.py:105} INFO - Job 1220: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:49:54.296+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x76c30b6d9e40>]
+[2026-12-11T11:49:54.331+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:49:54.373+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:49:54.386+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:49:54.389+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:49:54.390+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:49:54.390+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:49:54.397+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:49:54.681+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":117380,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":743890,"vcoreSeconds":198,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"743890"},"entry":{"key":"vcores","value":"198"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:49:54.690+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:49:54.700+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:49:54.700+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:49:54.701+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:49:54.701+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:49:54.702+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:49:54.703+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:49:54.703+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114954Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+cc7675415f111d01d6906669f0903dcfa9847c73ab5b5ca74059d01824d47666
+[2026-12-11T11:49:54.703+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114954Z
+20261211/us-east-1/logs/aws4_request
+4f09d6774009e0760b1f9cef93b150b11444f4a09668cc9f51df02496c10a4dd
+[2026-12-11T11:49:54.703+0000] {auth.py:435} DEBUG - Signature:
+fc4e7a02d3d4f46d23da51f43f2713703594716ad648e21890c17816d1ff0bfa
+[2026-12-11T11:49:54.703+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:49:55.348+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '340807c2-9498-4559-8e3b-a07dc6d6151a', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:49:55 GMT'}
+[2026-12-11T11:49:55.348+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388959286612269753382296309802729730"}'
+[2026-12-11T11:49:55.349+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:49:55.454+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:49:55.454+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:49:56.153+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:49:56.153+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:49:56.169+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:49:56.169+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:49:56.170+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:49:56.170+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T114956Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+34e1edfee3409b90df0f4e1be7a1ef9fbe8f7a9cde179528e1cae09b1510f1e6
+[2026-12-11T11:49:56.170+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T114956Z
+20261211/us-east-1/logs/aws4_request
+8cf263b9e246c8914923871337670f7e9fdce6f12fa2cf24bc1c068d47098fb2
+[2026-12-11T11:49:56.170+0000] {auth.py:435} DEBUG - Signature:
+1b9b7eb48b7cd36147e6880339e1f508b2f6ffbc51e84da3d0cb378299d940c9
+[2026-12-11T11:49:56.171+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:49:56.824+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '2c27276b-e992-4190-a8f3-971198273850', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:49:56 GMT'}
+[2026-12-11T11:49:56.825+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388959288066607514378695275693736194"}'
+[2026-12-11T11:49:56.825+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:50:05.455+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:50:15.457+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:50:25.458+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:50:35.459+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:36.461+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:37.462+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:38.463+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:39.464+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:40.465+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:41.466+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:42.466+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:43.467+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:44.468+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:45.470+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:46.471+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:47.471+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:48.472+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:49.474+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:50:50.475+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 50, 49, 690402, tzinfo=Timezone('UTC'))
+[2026-12-11T11:50:50.475+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 25) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 50, 49, 690402, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:50:53.522+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:50:53.535+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:50:53.537+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:50:53.544+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:50:53.547+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:50:53.547+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:50:53.548+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:50:53.548+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:50:53.548+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:50:53.548+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:50:53.550+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:50:53.552+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:50:53.552+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:50:53.552+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:50:53.559+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:50:53.567+0000] {standard_task_runner.py:72} INFO - Started process 1488 to run task
+[2026-12-11T11:50:53.568+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1221', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpja525hnt']
+[2026-12-11T11:50:53.570+0000] {standard_task_runner.py:105} INFO - Job 1221: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:50:53.570+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7bc87f579e40>]
+[2026-12-11T11:50:53.612+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:50:53.657+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:50:53.670+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:50:53.673+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:50:53.674+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:50:53.675+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:50:53.681+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:50:53.974+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":176672,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":1200973,"vcoreSeconds":312,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"1200973"},"entry":{"key":"vcores","value":"312"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:50:53.982+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:50:53.995+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:50:53.995+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:50:53.995+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:50:53.996+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:50:53.997+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:50:53.998+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:50:53.998+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115053Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+7e3c91f2858b65b6f347dfb4cb237fbc84b5cb45b4a1c0bd349aa739bea5948c
+[2026-12-11T11:50:53.998+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115053Z
+20261211/us-east-1/logs/aws4_request
+9b93a1bbe037be5b6d83a11116a43155cc8194ac9101997f0f25e4dcbb57a97a
+[2026-12-11T11:50:53.998+0000] {auth.py:435} DEBUG - Signature:
+6a232b1d7f4c0dc23b12156f260c6b9e0365163f7117c53a7a4ca470e0c93ebf
+[2026-12-11T11:50:53.998+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:50:54.497+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:50:54.498+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:50:54.625+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '6683fe25-12f4-40df-81c1-d9c2b4e12434', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:50:54 GMT'}
+[2026-12-11T11:50:54.625+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939406188502808685552015580235563010"}'
+[2026-12-11T11:50:54.626+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:50:55.506+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:50:55.506+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:50:55.521+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:50:55.522+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:50:55.523+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:50:55.523+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115055Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+f17a088e316fc75df2ffd07d34170b4416d4f08aba4dc39e7d31549048366688
+[2026-12-11T11:50:55.523+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115055Z
+20261211/us-east-1/logs/aws4_request
+adb361b35df2942d195f1ab9b89f0d325cd7d103d73637574999f08f2e1cd413
+[2026-12-11T11:50:55.523+0000] {auth.py:435} DEBUG - Signature:
+29b940ab57e1033afeadc4ec67ce314607cc1b7ea829c0888f857656e29c32d5
+[2026-12-11T11:50:55.523+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:50:56.158+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'c58c34a0-d009-400d-9404-7d5cae99282c', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:50:56 GMT'}
+[2026-12-11T11:50:56.158+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380386753436781031304270178223654658"}'
+[2026-12-11T11:50:56.159+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:51:04.498+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:51:14.499+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:51:24.499+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:51:34.500+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:35.501+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:36.502+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:37.503+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:38.505+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:39.505+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:40.507+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:41.507+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:42.508+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:43.509+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:44.510+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:45.511+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:46.513+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:47.514+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:48.515+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:51:49.516+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 51, 48, 982150, tzinfo=Timezone('UTC'))
+[2026-12-11T11:51:49.516+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 26) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 51, 48, 982150, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:51:51.651+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:51:51.665+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:51:51.667+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:51:51.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:51:51.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:51:51.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:51:51.675+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:51:51.679+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:51:51.680+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:51:51.682+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:51:51.682+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:51:51.682+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:51:51.683+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:51:51.683+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:51:51.690+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:51:51.695+0000] {standard_task_runner.py:72} INFO - Started process 1511 to run task
+[2026-12-11T11:51:51.697+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1222', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp6r31i9oy']
+[2026-12-11T11:51:51.698+0000] {standard_task_runner.py:105} INFO - Job 1222: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:51:51.699+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7f87091c9e40>]
+[2026-12-11T11:51:51.732+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:51:51.772+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:51:51.784+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:51:51.786+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:51:51.787+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:51:51.787+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:51:51.794+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:51:52.068+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":234768,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":1686048,"vcoreSeconds":432,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"1686048"},"entry":{"key":"vcores","value":"432"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:51:52.078+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:51:52.089+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:51:52.089+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:51:52.089+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:51:52.090+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:51:52.090+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:51:52.091+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:51:52.091+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115152Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+079820f5fccb7a35516632f8758cb21ffbcb5ffaa1ffdeeed82a4cd75c63c91b
+[2026-12-11T11:51:52.091+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115152Z
+20261211/us-east-1/logs/aws4_request
+3346dc1d9baa0af48563f4ec8b5397e2688d059d11a8a04e67ca6c58baf78a5d
+[2026-12-11T11:51:52.091+0000] {auth.py:435} DEBUG - Signature:
+3ba33f512e718deb8b07df19d227eaefc0f46dcd2b6dcee10cd9d57de017d6be
+[2026-12-11T11:51:52.092+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:51:52.732+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'a5e11bd1-e878-4e80-bf87-25af56f137ca', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:51:52 GMT'}
+[2026-12-11T11:51:52.733+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939406210988828930384122215500087298"}'
+[2026-12-11T11:51:52.733+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:51:53.547+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:51:53.547+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:51:53.554+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:51:53.554+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:51:53.569+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:51:53.569+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:51:53.570+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:51:53.570+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115153Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+5bf67a00c3f47e9bab717aaa4c51adc0d5ceebe06e1d3f27cd0b873c449a8107
+[2026-12-11T11:51:53.571+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115153Z
+20261211/us-east-1/logs/aws4_request
+611526aefaa0a2f6ecefcfe6a2109710d5c59bea48149d4254378362e30a629d
+[2026-12-11T11:51:53.571+0000] {auth.py:435} DEBUG - Signature:
+bc8dd50358109fccc58153e3ec2c6b735508847e32b8461318785301fe09da49
+[2026-12-11T11:51:53.572+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:51:54.351+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'f50a7c17-0b0d-4156-9ad4-68d3efbdac27', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:51:54 GMT'}
+[2026-12-11T11:51:54.351+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380386772472526986956225148876752642"}'
+[2026-12-11T11:51:54.351+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:52:03.548+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:52:13.549+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:52:23.550+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:52:33.551+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:34.552+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:35.554+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:36.555+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:37.555+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:38.556+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:39.558+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:40.559+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:41.559+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:42.560+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:43.562+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:44.562+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:45.563+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:46.564+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:52:47.565+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 52, 47, 77875, tzinfo=Timezone('UTC'))
+[2026-12-11T11:52:47.565+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 27) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 52, 47, 77875, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:52:49.963+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:52:49.977+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:52:49.979+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:52:49.986+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:52:49.986+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:52:49.990+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:52:49.990+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:52:49.991+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:52:49.991+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:52:49.992+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:52:49.993+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:52:49.995+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:52:49.995+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:52:49.995+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:52:50.003+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:52:50.009+0000] {standard_task_runner.py:72} INFO - Started process 1534 to run task
+[2026-12-11T11:52:50.011+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1223', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpfys2v2rc']
+[2026-12-11T11:52:50.012+0000] {standard_task_runner.py:105} INFO - Job 1223: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:52:50.012+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7b64b34ade40>]
+[2026-12-11T11:52:50.050+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:52:50.094+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:52:50.107+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:52:50.110+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:52:50.111+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:52:50.111+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:52:50.117+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:52:50.401+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":293100,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":2160896,"vcoreSeconds":550,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2160896"},"entry":{"key":"vcores","value":"550"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:52:50.411+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:52:50.420+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:52:50.421+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:52:50.421+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:52:50.422+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:52:50.422+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:52:50.423+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:52:50.423+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115250Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2f657955ed8ee306a78af3a1c31bb136cd56d9bee18c763850a9151cc43a6193
+[2026-12-11T11:52:50.423+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115250Z
+20261211/us-east-1/logs/aws4_request
+78fafc19060ccc732b76a338e749d9e4d90fd6a6c55d1730f8d405a9eb82f60e
+[2026-12-11T11:52:50.424+0000] {auth.py:435} DEBUG - Signature:
+3ebf8a2d40b59fcd4f007ade2764fad79aafc9439d2fd114c6465818c6d7dfca
+[2026-12-11T11:52:50.424+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:52:51.069+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'f09e192b-0cf6-4de2-bbd9-f9389834c9c0', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:52:50 GMT'}
+[2026-12-11T11:52:51.069+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388959457582185940742010110182686978"}'
+[2026-12-11T11:52:51.070+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:52:51.595+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:52:51.596+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:52:51.908+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:52:51.908+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:52:51.924+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:52:51.924+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:52:51.925+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:52:51.926+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115251Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e5556cfe46606c3a455c069fd453834f8b680c828324c3f57f20a9d414609c64
+[2026-12-11T11:52:51.926+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115251Z
+20261211/us-east-1/logs/aws4_request
+248f7e4f343c9f6d201b0ec725b022d50eacca67a537a594b48c3c5d45fd1967
+[2026-12-11T11:52:51.926+0000] {auth.py:435} DEBUG - Signature:
+ebfdd55c00cd39b3adafa57429fb3ce091a489c7ed055a73d670c52c9d7dfe0f
+[2026-12-11T11:52:51.926+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:52:52.558+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '6453666c-4fbe-4e6d-85ca-a8bbbcd8df77', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:52:52 GMT'}
+[2026-12-11T11:52:52.559+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914703475317470259697364057376950018"}'
+[2026-12-11T11:52:52.559+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:53:01.596+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:53:11.597+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:53:21.598+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:53:31.598+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:32.599+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:33.600+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:34.600+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:35.601+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:36.602+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:37.603+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:38.604+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:39.605+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:40.606+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:41.607+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:42.608+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:43.608+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:44.610+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:53:45.611+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 53, 45, 410603, tzinfo=Timezone('UTC'))
+[2026-12-11T11:53:45.611+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 28) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 53, 45, 410603, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:53:48.109+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:53:48.123+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:53:48.125+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:53:48.132+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:53:48.132+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:53:48.132+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:53:48.132+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:53:48.137+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:53:48.137+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:53:48.137+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:53:48.137+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:53:48.140+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:53:48.141+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:53:48.141+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:53:48.148+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:53:48.154+0000] {standard_task_runner.py:72} INFO - Started process 1557 to run task
+[2026-12-11T11:53:48.157+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1224', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp1dex2ssn']
+[2026-12-11T11:53:48.158+0000] {standard_task_runner.py:105} INFO - Job 1224: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:53:48.158+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x745e271fde40>]
+[2026-12-11T11:53:48.192+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:53:48.232+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:53:48.245+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:53:48.248+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:53:48.248+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:53:48.249+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:53:48.256+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:53:48.524+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":351223,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":2615681,"vcoreSeconds":662,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2615681"},"entry":{"key":"vcores","value":"662"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:53:48.533+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:53:48.543+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:53:48.543+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:53:48.543+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:53:48.544+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:53:48.545+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:53:48.546+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:53:48.547+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115348Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+23582d1da8b0273cfc13ef991d4e456c33621ed25870f4c2f07e71e05f3fdb28
+[2026-12-11T11:53:48.547+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115348Z
+20261211/us-east-1/logs/aws4_request
+f731b9f9d9c917e127662d4c771dc311a71632d6d6930a4e5a48d6189daf4e71
+[2026-12-11T11:53:48.547+0000] {auth.py:435} DEBUG - Signature:
+6ffb73f26daffe21513b44c5b96d0b6bea0e404018ffc75665f6c446cb35e5d5
+[2026-12-11T11:53:48.547+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:53:49.179+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '48696905-0c45-42cf-9148-3a7e685702d6', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:53:49 GMT'}
+[2026-12-11T11:53:49.180+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496685789814436891904432284894178"}'
+[2026-12-11T11:53:49.180+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:53:49.634+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:53:49.634+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:53:50.013+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:53:50.014+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:53:50.028+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:53:50.029+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:53:50.030+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:53:50.030+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115350Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+12f92922197ffd45aca07783d2dfb7283c0709eb50c9ee103160e113e2027e0c
+[2026-12-11T11:53:50.030+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115350Z
+20261211/us-east-1/logs/aws4_request
+d86941ac26d60b746ebd2120d0a50d95e03c6bc0ca38fcf2105646ebd2868343
+[2026-12-11T11:53:50.030+0000] {auth.py:435} DEBUG - Signature:
+852267880c63d77dc471642f3862ac82691e07e9affd108eca239cfe59b0feac
+[2026-12-11T11:53:50.030+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:53:50.676+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'c7a9c8fe-373e-41dc-8f5d-ddb88c5d01d1', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:53:50 GMT'}
+[2026-12-11T11:53:50.676+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496686437798676205345738646881250"}'
+[2026-12-11T11:53:50.677+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:53:59.635+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:54:09.636+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:54:19.637+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:54:29.638+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:30.639+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:31.639+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:32.640+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:33.640+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:34.641+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:35.642+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:36.643+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:37.644+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:38.646+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:39.648+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:40.649+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:41.650+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:42.650+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:54:43.652+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 54, 43, 532445, tzinfo=Timezone('UTC'))
+[2026-12-11T11:54:43.652+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 29) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 54, 43, 532445, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:54:46.326+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:54:46.338+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:54:46.340+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:54:46.347+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:54:46.347+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:54:46.351+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:54:46.351+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:54:46.351+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:54:46.353+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:54:46.355+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:54:46.355+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:54:46.355+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:54:46.356+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:54:46.356+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:54:46.362+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:54:46.368+0000] {standard_task_runner.py:72} INFO - Started process 1580 to run task
+[2026-12-11T11:54:46.371+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1225', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpvzxxgkmi']
+[2026-12-11T11:54:46.372+0000] {standard_task_runner.py:105} INFO - Job 1225: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:54:46.372+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7a5644eede40>]
+[2026-12-11T11:54:46.407+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:54:46.448+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:54:46.461+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:54:46.464+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:54:46.465+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:54:46.465+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:54:46.472+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:54:46.770+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":409467,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":3099279,"vcoreSeconds":782,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"3099279"},"entry":{"key":"vcores","value":"782"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:54:46.780+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:54:46.793+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:54:46.793+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:54:46.794+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:54:46.795+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:54:46.796+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:54:46.797+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:54:46.797+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115446Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e66f03cb148192bc24934cbfe6d8e022dcb498f809098fe2964f994e5f4d711d
+[2026-12-11T11:54:46.797+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115446Z
+20261211/us-east-1/logs/aws4_request
+601b0d0c8387ee07d911601d54ef38d168da88f9247cce0851a9b931c290316c
+[2026-12-11T11:54:46.797+0000] {auth.py:435} DEBUG - Signature:
+f28bd5999b775b045ecc0a29ec6f1680f60aaca4ac45a8ea6a6401682a8611ef
+[2026-12-11T11:54:46.797+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:54:47.458+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '75ada5a4-3cfe-4b34-ad8b-0acd75ec1f22', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:54:47 GMT'}
+[2026-12-11T11:54:47.458+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679696646374605924742787451890932468798718052663296098"}'
+[2026-12-11T11:54:47.459+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:54:47.676+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:54:47.676+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:54:48.347+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:54:48.348+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:54:48.363+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:54:48.364+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:54:48.365+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:54:48.365+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115448Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+f76134e03471f29c0d7492f309211505242d2aec79a5345de1a9faa15c5f6c19
+[2026-12-11T11:54:48.365+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115448Z
+20261211/us-east-1/logs/aws4_request
+a1a37124f7bcd6319516789a78b7a18bfa7c6051726b26160b46d2b0b8ccfd3f
+[2026-12-11T11:54:48.365+0000] {auth.py:435} DEBUG - Signature:
+d28f25947c557f6e079f66e1bf984f3b9c36b9fd0e91e1eca613ba16be32a73e
+[2026-12-11T11:54:48.366+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:54:49.046+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'bdbb069e-abc6-48a5-946b-8a79fc33be03', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:54:48 GMT'}
+[2026-12-11T11:54:49.046+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496709718083184524263741693363170"}'
+[2026-12-11T11:54:49.046+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:54:57.677+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:55:07.678+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:55:17.679+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:55:27.680+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:28.681+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:29.681+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:30.683+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:31.684+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:32.685+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:33.686+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:34.686+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:35.687+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:36.687+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:37.689+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:38.689+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:39.690+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:40.691+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:41.692+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:55:42.694+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 55, 41, 779507, tzinfo=Timezone('UTC'))
+[2026-12-11T11:55:42.694+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 30) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 55, 41, 779507, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:55:45.618+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:55:45.632+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:55:45.634+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:55:45.640+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:55:45.643+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:55:45.643+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:55:45.644+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:55:45.644+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:55:45.644+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:55:45.644+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:55:45.645+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:55:45.647+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:55:45.647+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:55:45.647+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:55:45.655+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:55:45.660+0000] {standard_task_runner.py:72} INFO - Started process 1603 to run task
+[2026-12-11T11:55:45.663+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1226', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpps_9to_g']
+[2026-12-11T11:55:45.663+0000] {standard_task_runner.py:105} INFO - Job 1226: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:55:45.664+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x70d685385e40>]
+[2026-12-11T11:55:45.696+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:55:45.734+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:55:45.746+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:55:45.749+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:55:45.750+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:55:45.750+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:55:45.756+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:55:46.055+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":468748,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":3577313,"vcoreSeconds":900,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"3577313"},"entry":{"key":"vcores","value":"900"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:55:46.062+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:55:46.073+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:55:46.073+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:55:46.074+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:55:46.075+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:55:46.075+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:55:46.076+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:55:46.076+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115546Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+b01882395ea4a2c03679afc7ea9c4c536ab0f090ff50004d04aeb60afbfe207b
+[2026-12-11T11:55:46.076+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115546Z
+20261211/us-east-1/logs/aws4_request
+d35eab89037c8653250a0a681156ada0d48f592ac76547c46d7ea74e80a21aee
+[2026-12-11T11:55:46.077+0000] {auth.py:435} DEBUG - Signature:
+1cc1dfbef74761b35c84b5ea2f7091c46294d919bd1c58ccd524395c504817e2
+[2026-12-11T11:55:46.077+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:55:46.726+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:55:46.727+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:55:46.728+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '85ffe943-f8ba-47d3-868d-68f0778a0542', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:55:46 GMT'}
+[2026-12-11T11:55:46.728+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496743339519153826719705176474594"}'
+[2026-12-11T11:55:46.730+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:55:47.601+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:55:47.601+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:55:47.618+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:55:47.619+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:55:47.620+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:55:47.620+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115547Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2fb9368a4a1fee6081dab17cdbee15a63de58913a4564c96a705a95b06ba40b5
+[2026-12-11T11:55:47.620+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115547Z
+20261211/us-east-1/logs/aws4_request
+390e1f9a499799a5ecae1858d9001fa9c43c49a1575dbcedafc026a3183ffc60
+[2026-12-11T11:55:47.620+0000] {auth.py:435} DEBUG - Signature:
+0f4f380174adfd1ff5455df76d21b523ca6c5e58f570dd5d23e283c0b7997588
+[2026-12-11T11:55:47.621+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:55:48.299+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd523c676-cde2-470c-b515-7053bea50fc8', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:55:48 GMT'}
+[2026-12-11T11:55:48.299+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388959626164473634362831496676376834"}'
+[2026-12-11T11:55:48.299+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:55:56.728+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:56:06.729+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:56:16.730+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:56:26.730+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:27.732+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:28.733+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:29.734+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:30.734+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:31.735+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:32.737+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:33.738+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:34.739+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:35.740+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:36.742+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:37.743+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:38.743+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:39.745+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:40.746+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:56:41.748+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 56, 41, 62336, tzinfo=Timezone('UTC'))
+[2026-12-11T11:56:41.748+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 31) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 56, 41, 62336, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:56:43.866+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:56:43.881+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:56:43.883+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:56:43.891+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:56:43.891+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:56:43.891+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:56:43.891+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:56:43.894+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:56:43.894+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:56:43.895+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:56:43.896+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:56:43.898+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:56:43.899+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:56:43.899+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:56:43.905+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:56:43.911+0000] {standard_task_runner.py:72} INFO - Started process 1626 to run task
+[2026-12-11T11:56:43.914+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1227', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmppjnx5yv4']
+[2026-12-11T11:56:43.915+0000] {standard_task_runner.py:105} INFO - Job 1227: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:56:43.915+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x74335247de40>]
+[2026-12-11T11:56:43.950+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:56:43.992+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:56:44.004+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:56:44.007+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:56:44.007+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:56:44.007+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:56:44.014+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:56:44.287+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":526985,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":4030325,"vcoreSeconds":1012,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"4030325"},"entry":{"key":"vcores","value":"1012"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:56:44.295+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:56:44.306+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:56:44.306+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:56:44.306+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:56:44.307+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:56:44.307+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:56:44.308+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:56:44.308+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115644Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+f89c6ab6647b33fdcd5e4fcfee02aba7bce184a746458f0f3d4147dd1865dd8f
+[2026-12-11T11:56:44.308+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115644Z
+20261211/us-east-1/logs/aws4_request
+844c2d1298d548d43b96ad3ba56b520df574352071a9ed1403c8b4702cba6f6e
+[2026-12-11T11:56:44.309+0000] {auth.py:435} DEBUG - Signature:
+96bb887fd7f6a5ee383097fcbf3de091ea55f25881a57e43864b33900f9947c3
+[2026-12-11T11:56:44.309+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:56:44.951+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '8afb124c-5e34-4a10-8933-23fd084d6548', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:56:44 GMT'}
+[2026-12-11T11:56:44.951+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385258056031169288262672348503605970"}'
+[2026-12-11T11:56:44.952+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:56:45.770+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:56:45.770+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:56:45.777+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:56:45.777+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:56:45.785+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:56:45.786+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:56:45.787+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:56:45.787+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115645Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+a783a2e2ab354de5cb1b2fe493c8e0a749fb103129410fa2c769f9a05e518464
+[2026-12-11T11:56:45.787+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115645Z
+20261211/us-east-1/logs/aws4_request
+5552dba53f4b1ea27e9e8ec39071323ada5006ec653f9f0001dca892edb41983
+[2026-12-11T11:56:45.787+0000] {auth.py:435} DEBUG - Signature:
+93ef4546fb8a5e863f06d43c226c0d8dc7bd3971c4fd7bec60dc2ae2402bd47e
+[2026-12-11T11:56:45.787+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:56:46.433+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '88116d69-e4e7-4dbd-99be-95c304dc03cd', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:56:46 GMT'}
+[2026-12-11T11:56:46.433+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679696646374605924742787495685479210158282713186959458"}'
+[2026-12-11T11:56:46.433+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:56:55.778+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:57:05.778+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:57:15.779+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:57:25.780+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:26.781+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:27.782+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:28.783+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:29.784+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:30.785+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:31.785+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:32.786+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:33.788+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:34.789+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:35.789+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:36.791+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:37.792+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:38.792+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:57:39.794+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 57, 39, 295050, tzinfo=Timezone('UTC'))
+[2026-12-11T11:57:39.794+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 32) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 57, 39, 295050, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:57:41.836+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:57:41.849+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:57:41.851+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:57:41.862+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:57:41.862+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:57:41.862+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:57:41.863+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:57:41.863+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:57:41.864+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:57:41.865+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:57:41.865+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:57:41.867+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:57:41.867+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:57:41.867+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:57:41.875+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:57:41.881+0000] {standard_task_runner.py:72} INFO - Started process 1649 to run task
+[2026-12-11T11:57:41.883+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1228', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpqr3m70_y']
+[2026-12-11T11:57:41.884+0000] {standard_task_runner.py:105} INFO - Job 1228: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:57:41.885+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7343ec515ee0>]
+[2026-12-11T11:57:41.919+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:57:41.960+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:57:41.971+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:57:41.974+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:57:41.975+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:57:41.975+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:57:41.982+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:57:42.255+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":584953,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":4498400,"vcoreSeconds":1128,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"4498400"},"entry":{"key":"vcores","value":"1128"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:57:42.264+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:57:42.273+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:57:42.273+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:57:42.274+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:57:42.274+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:57:42.274+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:57:42.275+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:57:42.276+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115742Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+7c3d6021553a3c28653fb7c1b24998881530368fac525dd5eae786fc207512c7
+[2026-12-11T11:57:42.276+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115742Z
+20261211/us-east-1/logs/aws4_request
+0091aa43310b4b5fa7f81c4224d4a46a3a9e4952197520372e090b7b42c8fdc9
+[2026-12-11T11:57:42.276+0000] {auth.py:435} DEBUG - Signature:
+b8ce0beb097e611abcd200b2259c68c255562c311a878f13e8fee57337e5db01
+[2026-12-11T11:57:42.276+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:57:42.912+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'b4358c77-af36-4d74-833f-18d202fbbf5e', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:57:42 GMT'}
+[2026-12-11T11:57:42.913+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380386886340041010638556399654668034"}'
+[2026-12-11T11:57:42.913+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:57:43.740+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:57:43.740+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:57:43.755+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:57:43.756+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:57:43.757+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:57:43.757+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115743Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+21c15773c58348fe8879472272a7da22aed05f2d45c6f3c8b9ca51b1ec5d9d94
+[2026-12-11T11:57:43.757+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115743Z
+20261211/us-east-1/logs/aws4_request
+e45ff448f32c16aa937170dedc018f1a6543558d4f148bfbd5dece82b4ec9589
+[2026-12-11T11:57:43.757+0000] {auth.py:435} DEBUG - Signature:
+50dff2b1800dc5d7f57d522184ed1358e60c2483baa702e5b5d6fca147a1e313
+[2026-12-11T11:57:43.758+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:57:43.822+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:57:43.823+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:57:44.421+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '81c7c539-457c-4ac4-af97-e3ee6ab9dcd1', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:57:44 GMT'}
+[2026-12-11T11:57:44.421+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939406343401265026954865281148649474"}'
+[2026-12-11T11:57:44.422+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:57:53.823+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:58:03.824+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:58:13.825+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:58:23.826+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:24.827+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:25.828+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:26.829+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:27.830+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:28.832+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:29.833+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:30.834+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:31.835+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:32.836+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:33.837+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:34.839+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:35.840+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:36.841+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:37.842+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 58, 37, 263895, tzinfo=Timezone('UTC'))
+[2026-12-11T11:58:37.842+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 33) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 58, 37, 263895, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:58:40.336+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:58:40.349+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:58:40.350+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:58:40.361+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:58:40.361+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:58:40.361+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:58:40.361+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:58:40.362+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:58:40.363+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:58:40.364+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:58:40.365+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:58:40.365+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:58:40.365+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:58:40.365+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:58:40.374+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:58:40.379+0000] {standard_task_runner.py:72} INFO - Started process 1672 to run task
+[2026-12-11T11:58:40.382+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1229', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpdhc6wahx']
+[2026-12-11T11:58:40.382+0000] {standard_task_runner.py:105} INFO - Job 1229: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:58:40.383+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7af2f2b39e40>]
+[2026-12-11T11:58:40.417+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:58:40.456+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:58:40.468+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:58:40.472+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:58:40.472+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:58:40.473+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:58:40.479+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:58:40.749+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":643448,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":4986102,"vcoreSeconds":1250,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"4986102"},"entry":{"key":"vcores","value":"1250"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:58:40.758+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:58:40.769+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:58:40.769+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:58:40.770+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:58:40.770+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:58:40.771+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:58:40.772+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:58:40.772+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115840Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+f96119ade460c390a4404c5b1212810c66e1ccd09d649dc4bfa5b9736d69ccc5
+[2026-12-11T11:58:40.772+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115840Z
+20261211/us-east-1/logs/aws4_request
+23e88921063bdb327c124c842603b1d6da4879e1e53124e9ece284deb43c89a8
+[2026-12-11T11:58:40.772+0000] {auth.py:435} DEBUG - Signature:
+b29421a635255c177e07df6d5e586f3ce36b133215b0455ae3a8ac3cb259b65d
+[2026-12-11T11:58:40.772+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:58:41.416+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'e52e23ce-b0ae-4649-8ba1-68ab47caca06', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:58:41 GMT'}
+[2026-12-11T11:58:41.416+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496829318323444819158636188140514"}'
+[2026-12-11T11:58:41.417+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:58:41.870+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:58:41.870+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:42.279+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:58:42.279+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:58:42.297+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:58:42.297+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:58:42.298+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:58:42.298+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115842Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+6a63ed367e9bdd81b1427ceab6521cf73e88e9ad8a25a2be665d80976a003316
+[2026-12-11T11:58:42.298+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115842Z
+20261211/us-east-1/logs/aws4_request
+6da2306b9f314fef341100f80f81715010c8fb869fe2ab0a1b7fa023f1c614a1
+[2026-12-11T11:58:42.298+0000] {auth.py:435} DEBUG - Signature:
+4af3c64c8a7f01b99e8110b5281b5214f16105ea6503095458e40cee9363f18d
+[2026-12-11T11:58:42.299+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:58:42.871+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:42.923+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'af3471e6-e8db-4239-92f3-b0d26eed4354', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:58:42 GMT'}
+[2026-12-11T11:58:42.924+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679696646374605924742787537781485174959293177090015330"}'
+[2026-12-11T11:58:42.924+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:58:43.872+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:44.872+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:45.873+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:46.874+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:47.876+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:48.877+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:49.878+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:50.879+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:51.879+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:52.880+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:53.881+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:54.881+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:55.882+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:58:56.883+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 58, 56, 322946, tzinfo=Timezone('UTC'))
+[2026-12-11T11:58:56.883+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 34) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 58, 56, 322946, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:58:59.455+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:58:59.470+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:58:59.472+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:58:59.478+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:58:59.482+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:58:59.482+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:58:59.482+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:58:59.482+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:58:59.482+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:58:59.483+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:58:59.484+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:58:59.486+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:58:59.487+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:58:59.487+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:58:59.493+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:58:59.498+0000] {standard_task_runner.py:72} INFO - Started process 1695 to run task
+[2026-12-11T11:58:59.501+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1230', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpmukalxlz']
+[2026-12-11T11:58:59.502+0000] {standard_task_runner.py:105} INFO - Job 1230: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:58:59.502+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x77ff5a389e40>]
+[2026-12-11T11:58:59.537+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:58:59.580+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:58:59.591+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:58:59.594+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:58:59.595+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:58:59.595+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:58:59.602+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:58:59.881+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170639/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":0,"elapsedTime":662577,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","amRPCAddress":"ip-10-0-3-101.ec2.internal:42733","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":5121553,"vcoreSeconds":1284,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5121553"},"entry":{"key":"vcores","value":"1284"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:58:59.891+0000] {runner.py:356} INFO - Spark job transition monitoring -> cancelling for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: application_1790248871652_170639): Execution deadline reached for YARN application application_1790248871652_170639
+[2026-12-11T11:58:59.899+0000] {yarn.py:29} INFO - YARN request PUT http://10.0.3.226:8088/ws/v1/cluster/apps/application_1790248871652_170639/state body={"state": "KILLED"}
+[2026-12-11T11:59:00.217+0000] {yarn.py:39} DEBUG - YARN response PUT http://10.0.3.226:8088/ws/v1/cluster/apps/application_1790248871652_170639/state HTTP 202 body={"state":"KILLED"}
+[2026-12-11T11:59:00.219+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:59:00.228+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:59:00.228+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:59:00.228+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:59:00.229+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:59:00.230+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:59:00.230+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:59:00.231+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115900Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2e8a6f015005a14b63d66929771e99bfafe6ba910e71ff1f69a7dd9bd20d8778
+[2026-12-11T11:59:00.231+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115900Z
+20261211/us-east-1/logs/aws4_request
+3894d8c589df219af879b06077952aa4303332b9cba98f960bdde5a91a85f2c6
+[2026-12-11T11:59:00.231+0000] {auth.py:435} DEBUG - Signature:
+81577d7eda0002962760ca412055c28f153eccf4372ee6a96e632de87942d1b8
+[2026-12-11T11:59:00.231+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:59:00.886+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:59:00.886+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:59:00.929+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd5d159fd-7007-4b82-821b-832be16c98a8', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:59:00 GMT'}
+[2026-12-11T11:59:00.929+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939406372002032067397767519027593218"}'
+[2026-12-11T11:59:00.930+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:59:01.759+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T11:59:01.759+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T11:59:01.778+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:59:01.778+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:59:01.779+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:59:01.779+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115901Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+598f4c72b691ef9916d5d53c8d0640f196e7727fc3086016e22b3d6c76692ec6
+[2026-12-11T11:59:01.779+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115901Z
+20261211/us-east-1/logs/aws4_request
+8b83106022534c4a120ddff39037b8d9082def0f601d69b1ab3f1b0dc592474f
+[2026-12-11T11:59:01.779+0000] {auth.py:435} DEBUG - Signature:
+1196ef5bc2693ec6844d01a29b601cbf6d9760adbabffc5f275d992c71767a59
+[2026-12-11T11:59:01.780+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:59:02.407+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'c76ea9a9-2afc-4476-8a27-8fe7571b786d', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:59:02 GMT'}
+[2026-12-11T11:59:02.407+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496839579685801708132514203173858"}'
+[2026-12-11T11:59:02.408+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:59:10.887+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:59:20.888+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:59:30.890+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T11:59:40.890+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:41.891+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:42.891+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:43.894+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:44.894+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:45.895+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:46.895+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:47.896+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:48.897+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:49.898+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:50.899+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:51.900+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:52.900+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:53.901+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:54.902+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T11:59:55.903+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 11, 59, 55, 218328, tzinfo=Timezone('UTC'))
+[2026-12-11T11:59:55.903+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 35) fired: TriggerEvent<DateTime(2026, 12, 11, 11, 59, 55, 218328, tzinfo=Timezone('UTC'))>
+[2026-12-11T11:59:58.573+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T11:59:58.587+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T11:59:58.589+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T11:59:58.599+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T11:59:58.599+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:59:58.599+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T11:59:58.599+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:59:58.599+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:59:58.600+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T11:59:58.602+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T11:59:58.602+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T11:59:58.603+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T11:59:58.603+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T11:59:58.603+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T11:59:58.610+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T11:59:58.615+0000] {standard_task_runner.py:72} INFO - Started process 1718 to run task
+[2026-12-11T11:59:58.618+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1231', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp4txnvoqj']
+[2026-12-11T11:59:58.619+0000] {standard_task_runner.py:105} INFO - Job 1231: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T11:59:58.619+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7abbd7471e40>]
+[2026-12-11T11:59:58.654+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T11:59:58.693+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T11:59:58.708+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T11:59:58.711+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T11:59:58.711+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T11:59:58.712+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T11:59:58.718+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T11:59:58.995+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T11:59:59.003+0000] {runner.py:356} INFO - Spark job transition cancelling -> ready for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: application_1790248871652_170639): YARN application application_1790248871652_170639: KILLED/KILLED
+[2026-12-11T11:59:59.013+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T11:59:59.022+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T11:59:59.022+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T11:59:59.022+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T11:59:59.023+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T11:59:59.023+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T11:59:59.024+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T11:59:59.024+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T115959Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+1d4b9169787b9e0b197c811aab8bf379e8a1e4e27c40d4d81d520b9d58698f6a
+[2026-12-11T11:59:59.025+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T115959Z
+20261211/us-east-1/logs/aws4_request
+a9a9cc4310b481081fbf8e325a460c8e5554c25d858e651b67177914e5be41a5
+[2026-12-11T11:59:59.025+0000] {auth.py:435} DEBUG - Signature:
+fbcd245a822695134b6f32ed1ee1c68307c8bd308d227304f82bea3680aa8ab2
+[2026-12-11T11:59:59.025+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T11:59:59.649+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd115ad68-99ec-4ea1-a586-30fc618467c2', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 11:59:59 GMT'}
+[2026-12-11T11:59:59.649+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939406394106031753231651403804442626"}'
+[2026-12-11T11:59:59.650+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T11:59:59.930+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T11:59:59.930+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:00:00.475+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:00:00.475+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:00:00.488+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:00:00.488+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:00:00.489+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:00:00.489+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120000Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e72b76f445a9c4fd52c31c21045c21b7dacc10834abf12cfc71b339659213120
+[2026-12-11T12:00:00.489+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120000Z
+20261211/us-east-1/logs/aws4_request
+ab0caaae05bc8c899b81b744064395e2e4129a242a2610ac03015659fefdec48
+[2026-12-11T12:00:00.490+0000] {auth.py:435} DEBUG - Signature:
+a293fd5670615a1a0a866141cbd59fbb30bb3f4b5c9b3c611bdfae07627c2db6
+[2026-12-11T12:00:00.490+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:00:01.117+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '348fc055-24f3-4b27-bdb7-62dc36a22b70', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:00:01 GMT'}
+[2026-12-11T12:00:01.118+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914703752985970360424651642896385794"}'
+[2026-12-11T12:00:01.118+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:00:09.931+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:00:19.932+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:00:29.933+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:00:39.933+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:40.934+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:41.934+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:42.936+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:43.938+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:44.939+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:45.939+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:46.942+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:47.942+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:48.943+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:49.944+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:50.945+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:51.946+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:52.948+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:53.949+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:00:54.950+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 0, 54, 12764, tzinfo=Timezone('UTC'))
+[2026-12-11T12:00:54.950+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 36) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 0, 54, 12764, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:00:57.831+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:00:57.845+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:00:57.847+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:00:57.855+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:00:57.859+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:00:57.859+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:00:57.859+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:00:57.859+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:00:57.862+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:00:57.862+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:00:57.862+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:00:57.865+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:00:57.865+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:00:57.865+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:00:57.872+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T12:00:57.877+0000] {standard_task_runner.py:72} INFO - Started process 1741 to run task
+[2026-12-11T12:00:57.880+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1232', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpuc52tbj5']
+[2026-12-11T12:00:57.881+0000] {standard_task_runner.py:105} INFO - Job 1232: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:00:57.882+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x71733b0b5e40>]
+[2026-12-11T12:00:57.918+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:00:57.960+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:00:57.972+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:00:57.975+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:00:57.975+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:00:57.976+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:00:57.983+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:00:58.275+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:00:58.284+0000] {runner.py:356} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: application_1790248871652_170639): No active or successful YARN application. Submitting Spark attempt 2
+[2026-12-11T12:00:58.292+0000] {runner.py:409} INFO - Submitting Spark attempt 2 on 10.0.3.226 with tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:00:58.332+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T12:00:58.363+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T12:00:58.364+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T12:00:58.502+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0x31bed190
+[2026-12-11T12:00:58.502+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T12:00:58.643+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T12:00:58.643+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T12:00:58.784+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T12:00:58.784+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T12:00:58.785+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T12:00:58.919+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:00:58.920+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T12:00:58.920+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T12:00:58.920+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:00:58.920+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T12:00:58.921+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T12:00:58.921+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T12:00:59.235+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T12:00:59.236+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T12:00:59.236+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T12:00:59.236+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T12:00:59.236+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T12:00:59.424+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T12:00:59.425+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T12:00:59.425+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T12:00:59.425+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 09:2026-12-11 09'
+[2026-12-11T12:00:59.426+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 09:2026-12-11 09'
+[2026-12-11T12:00:59.426+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T12:00:59.569+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T12:00:59.569+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T12:00:59.570+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T12:00:59.746+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T12:00:59.746+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T12:00:59.891+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:01:00.030+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:01:00.030+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T12:01:01.882+0000] {ssh.py:543} INFO - 26/12/11 12:01:01 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T12:01:01.974+0000] {ssh.py:543} INFO - 26/12/11 12:01:01 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T12:01:02.039+0000] {ssh.py:543} INFO - 26/12/11 12:01:01 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T12:01:02.463+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO Configuration: resource-types.xml not found
+[2026-12-11T12:01:02.463+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T12:01:02.471+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T12:01:02.471+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T12:01:02.472+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO Client: Setting up container launch context for our AM
+[2026-12-11T12:01:02.472+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T12:01:02.481+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 INFO Client: Preparing resources for our AM container
+[2026-12-11T12:01:02.507+0000] {ssh.py:543} INFO - 26/12/11 12:01:02 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T12:01:02.905+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:01:02.915+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:01:02.923+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:01:04.240+0000] {ssh.py:543} INFO - 26/12/11 12:01:04 INFO Client: Uploading resource file:/mnt/tmp/spark-b643739f-b336-413f-8b4f-38f213cbf724/__spark_libs__15802485018062473953.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170647/__spark_libs__15802485018062473953.zip
+[2026-12-11T12:01:05.169+0000] {ssh.py:543} INFO - 26/12/11 12:01:05 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T12:01:05.170+0000] {ssh.py:543} INFO - 26/12/11 12:01:05 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T12:01:05.249+0000] {ssh.py:543} INFO - 26/12/11 12:01:05 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T12:01:05.258+0000] {ssh.py:543} INFO - 26/12/11 12:01:05 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T12:01:05.258+0000] {ssh.py:543} INFO - 26/12/11 12:01:05 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T12:01:05.318+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T12:01:05.319+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T12:01:05.319+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T12:01:05.769+0000] {ssh.py:543} INFO - 26/12/11 12:01:05 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170647/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T12:01:07.689+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170647/hudi-defaults.conf
+[2026-12-11T12:01:07.786+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO Client: Uploading resource file:/mnt/tmp/spark-b643739f-b336-413f-8b4f-38f213cbf724/__spark_conf__6923861483772078057.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170647/__spark_conf__.zip
+[2026-12-11T12:01:07.833+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T12:01:07.833+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T12:01:07.834+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T12:01:07.834+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T12:01:07.834+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T12:01:07.858+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO Client: Submitting application application_1790248871652_170647 to ResourceManager
+[2026-12-11T12:01:07.882+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO YarnClientImpl: Submitted application application_1790248871652_170647
+[2026-12-11T12:01:07.883+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO Client: Application report for application_1790248871652_170647 (state: ACCEPTED)
+[2026-12-11T12:01:07.887+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO Client:
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 diagnostics: AM container is launched, waiting for AM container to Register with RM
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 start time: 1796990467779
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170647/
+[2026-12-11T12:01:07.888+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T12:01:07.924+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T12:01:07.924+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-ce25e013-8ff5-4cdf-9583-2a5f304e396d
+[2026-12-11T12:01:07.924+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-b643739f-b336-413f-8b4f-38f213cbf724
+[2026-12-11T12:01:07.924+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T12:01:07.924+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T12:01:07.924+0000] {ssh.py:543} INFO - 26/12/11 12:01:07 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T12:01:07.948+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:01:07.954+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:01:07.961+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:01:07.967+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T12:01:07.968+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 09:2026-12-11 09'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T12:01:07.968+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout='on report for application_1790248871652_170647 (state: ACCEPTED)\r\n26/12/11 12:01:07 INFO Client: \r\n\t client token: N/A\r\n\t diagnostics: AM container is launched, waiting for AM container to Register with RM\r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796990467779\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170647/\r\n\t user: hadoop\r\n26/12/11 12:01:07 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 12:01:07 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-ce25e013-8ff5-4cdf-9583-2a5f304e396d\r\n26/12/11 12:01:07 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-b643739f-b336-413f-8b4f-38f213cbf724\r\n26/12/11 12:01:07 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 12:01:07 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 12:01:07 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n'
+ stderr=''
+[2026-12-11T12:01:07.969+0000] {runner.py:446} INFO - Submitted YARN application application_1790248871652_170647
+[2026-12-11T12:01:07.976+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:01:08.068+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T12:01:08.249+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170647","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"AM container is launched, waiting for AM container to Register with RM","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796990467779,"launchTime":1796990467789,"finishedTime":0,"elapsedTime":387,"amContainerLogs":"http://ip-10-0-3-99.ec2.internal:8042/node/containerlogs/container_1790248871652_170647_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-99.ec2.internal:8042","masterNodeId":"ip-10-0-3-99.ec2.internal:8041","allocatedMB":2432,"allocatedVCores":1,"reservedMB":0,"reservedVCores":0,"runningContainers":1,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":3.3216782,"clusterUsagePercentage":3.3216782,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:01:08.256+0000] {runner.py:356} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: application_1790248871652_170647): YARN reports application_1790248871652_170647 as ACCEPTED
+[2026-12-11T12:01:08.264+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:01:08.276+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T12:01:08.276+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:01:08.276+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:01:08.277+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:01:08.277+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:01:08.280+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:01:08.280+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120108Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+73961a5754648337ce85117c07030bc51e3f11fd673656c1655c2d4399e8ce72
+[2026-12-11T12:01:08.280+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120108Z
+20261211/us-east-1/logs/aws4_request
+14dc7b79e8f34bf7cab18117bffe6845eb660203f19269ac4b0e8b29347867dd
+[2026-12-11T12:01:08.280+0000] {auth.py:435} DEBUG - Signature:
+d5fa6724e02a6f08aae105a8929c067a87f37c02c20d4cf5629a7cf2634d4e53
+[2026-12-11T12:01:08.280+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:01:08.989+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:01:08.989+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:01:09.078+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '4d9e5fa8-abed-4686-a2a4-a1dc6b3455a8', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:01:08 GMT'}
+[2026-12-11T12:01:09.079+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496908615394730801540194453423074"}'
+[2026-12-11T12:01:09.080+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:01:09.898+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:01:09.898+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:01:09.911+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:01:09.912+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:01:09.913+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:01:09.913+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120109Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+8f1eba065eeb369d3436741b9a33d34b0f5c476f4cf7ce046da5defb0c42a263
+[2026-12-11T12:01:09.913+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120109Z
+20261211/us-east-1/logs/aws4_request
+866a51709380e19caa22dc1f7105ee5e6b1f104ef3c8363756f86b882bf53bea
+[2026-12-11T12:01:09.913+0000] {auth.py:435} DEBUG - Signature:
+516b54360f7bab55991c950628e746edfcfa279640b754c7bc182827ca717165
+[2026-12-11T12:01:09.913+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:01:10.590+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'cbae32ee-27cb-497b-b275-ad2a580c8e99', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:01:10 GMT'}
+[2026-12-11T12:01:10.590+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496909604296051246306996802028514"}'
+[2026-12-11T12:01:10.590+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:01:18.991+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:01:28.992+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:01:38.994+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:01:48.995+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:49.995+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:50.996+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:51.997+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:52.998+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:53.998+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:54.999+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:56.001+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:57.002+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:58.003+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:01:59.004+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:00.006+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:01.007+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:02.008+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:03.009+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:04.010+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 2, 3, 264241, tzinfo=Timezone('UTC'))
+[2026-12-11T12:02:04.010+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 37) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 2, 3, 264241, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:02:07.042+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:02:07.057+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:02:07.059+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:02:07.070+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:02:07.070+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:02:07.070+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:02:07.070+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:02:07.070+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:02:07.072+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:02:07.074+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:02:07.074+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:02:07.076+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:02:07.076+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:02:07.076+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:02:07.082+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T12:02:07.089+0000] {standard_task_runner.py:72} INFO - Started process 1766 to run task
+[2026-12-11T12:02:07.091+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1233', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpy_m8q102']
+[2026-12-11T12:02:07.092+0000] {standard_task_runner.py:105} INFO - Job 1233: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:02:07.092+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x701420d79ee0>]
+[2026-12-11T12:02:07.129+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:02:07.172+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:02:07.183+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:02:07.185+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:02:07.186+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:02:07.186+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:02:07.192+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:02:07.464+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170647","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170647/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796990467779,"launchTime":1796990467789,"finishedTime":0,"elapsedTime":59602,"amContainerLogs":"http://ip-10-0-3-99.ec2.internal:8042/node/containerlogs/container_1790248871652_170647_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-99.ec2.internal:8042","amRPCAddress":"ip-10-0-3-99.ec2.internal:35813","masterNodeId":"ip-10-0-3-99.ec2.internal:8041","allocatedMB":8064,"allocatedVCores":2,"reservedMB":0,"reservedVCores":0,"runningContainers":2,"memorySeconds":437856,"vcoreSeconds":110,"queueUsagePercentage":11.013987,"clusterUsagePercentage":11.013987,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"437856"},"entry":{"key":"vcores","value":"110"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":8064,"vCores":2,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":8064},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":2}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:02:07.482+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:02:07.492+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T12:02:07.492+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:02:07.493+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:02:07.494+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:02:07.494+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:02:07.495+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:02:07.495+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120207Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+84a7db002d15dea1388674c62666c5d96576b8ff58d7c39d45bf295bdde40609
+[2026-12-11T12:02:07.495+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120207Z
+20261211/us-east-1/logs/aws4_request
+f7e1e1df7ae52162f9cb185b033e781d80b1ab3ed9b1fc383c1462df0938052f
+[2026-12-11T12:02:07.495+0000] {auth.py:435} DEBUG - Signature:
+ed793b750bbec93dfc24edc47778f4bb597381b2ae03a5cca7bac53e4351c397
+[2026-12-11T12:02:07.496+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:02:08.031+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:02:08.031+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:02:08.159+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'f42eeb2d-552e-4749-8633-8d7f6c5d1d5a', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:02:08 GMT'}
+[2026-12-11T12:02:08.159+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914703836774201066275379210805577474"}'
+[2026-12-11T12:02:08.159+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:02:09.028+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:02:09.028+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:02:09.043+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:02:09.043+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:02:09.044+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:02:09.044+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120209Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+626e2ab1b247568f9ae949a1558fb5817ede6c6d7c9c8df03296996d2327730b
+[2026-12-11T12:02:09.044+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120209Z
+20261211/us-east-1/logs/aws4_request
+ec080b06af6620f5d25676ca4c5acc2ec6e773b101116366128fb0e141268c26
+[2026-12-11T12:02:09.045+0000] {auth.py:435} DEBUG - Signature:
+97b062d5bda6c301b2d51665215e7e3d628580af0eb5e93374acd51bc91a9dc5
+[2026-12-11T12:02:09.045+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:02:09.698+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '3b3539ea-52c3-4074-9e3e-beebdb1473bd', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:02:09 GMT'}
+[2026-12-11T12:02:09.698+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679696646374605924742787614827536584819239335221002338"}'
+[2026-12-11T12:02:09.698+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:02:18.033+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:02:28.034+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:02:38.034+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:02:48.035+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:49.035+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:50.036+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:51.037+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:52.038+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:53.038+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:54.039+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:55.040+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:56.042+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:57.044+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:58.044+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:02:59.046+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:00.047+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:01.048+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:02.049+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:03.051+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 3, 2, 481379, tzinfo=Timezone('UTC'))
+[2026-12-11T12:03:03.051+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 38) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 3, 2, 481379, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:03:05.356+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:03:05.370+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:03:05.372+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:03:05.379+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:03:05.379+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:03:05.382+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:03:05.383+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:03:05.383+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:03:05.383+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:03:05.384+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:03:05.384+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:03:05.387+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:03:05.387+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:03:05.387+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:03:05.394+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T12:03:05.399+0000] {standard_task_runner.py:72} INFO - Started process 1789 to run task
+[2026-12-11T12:03:05.402+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1234', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpkcqnzflq']
+[2026-12-11T12:03:05.403+0000] {standard_task_runner.py:105} INFO - Job 1234: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:03:05.403+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x70fdb4dfde40>]
+[2026-12-11T12:03:05.436+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:03:05.475+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:03:05.486+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:03:05.489+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:03:05.489+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:03:05.490+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:03:05.496+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:03:05.793+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170647","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170647/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796990467779,"launchTime":1796990467789,"finishedTime":0,"elapsedTime":117926,"amContainerLogs":"http://ip-10-0-3-99.ec2.internal:8042/node/containerlogs/container_1790248871652_170647_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-99.ec2.internal:8042","amRPCAddress":"ip-10-0-3-99.ec2.internal:35813","masterNodeId":"ip-10-0-3-99.ec2.internal:8041","allocatedMB":13696,"allocatedVCores":3,"reservedMB":0,"reservedVCores":0,"runningContainers":3,"memorySeconds":1156309,"vcoreSeconds":270,"queueUsagePercentage":18.706293,"clusterUsagePercentage":18.706293,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"1156309"},"entry":{"key":"vcores","value":"270"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":13696,"vCores":3,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":19328,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":13696},{"attributes":{},"maximumAllocation":0,"minimumAllocation":4,"name":"vcores","resourceType":"COUNTABLE","units":"","value":3}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:03:05.803+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:03:05.813+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T12:03:05.814+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:03:05.814+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:03:05.815+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:03:05.815+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:03:05.816+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:03:05.816+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120305Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+3fc7920006111670a268c027be05de86817bbb567783f78bdc4a0fd1126f570e
+[2026-12-11T12:03:05.816+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120305Z
+20261211/us-east-1/logs/aws4_request
+edc5bc4a91d7c3d4d814dfebac1b8995fae21579a1655f50cb02586497d6ad1b
+[2026-12-11T12:03:05.816+0000] {auth.py:435} DEBUG - Signature:
+8b37da5e382fc80d14761435d138e6682c7ad87b5ff2b5cb8b285a8c75ca781d
+[2026-12-11T12:03:05.817+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:03:06.450+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '55d8fd96-e5e7-4afb-bc17-4b9ddb3f0c70', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:03:06 GMT'}
+[2026-12-11T12:03:06.451+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914703875428395222633536428590499586"}'
+[2026-12-11T12:03:06.451+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:03:07.082+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:03:07.082+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:03:07.300+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:03:07.300+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:03:07.321+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:03:07.321+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:03:07.322+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:03:07.323+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120307Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2370c2e427942441573b916d3bb80e554051b07286411afb65c1ac55d65d77b9
+[2026-12-11T12:03:07.323+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120307Z
+20261211/us-east-1/logs/aws4_request
+091207f347e5f704e56a14f72f61f57c86792ebfc9062633a92e9de6798feeee
+[2026-12-11T12:03:07.323+0000] {auth.py:435} DEBUG - Signature:
+c508561991e8fb0db370a27e3665a753c4f802455db0f8b257d06d9b9eb16e71
+[2026-12-11T12:03:07.323+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:03:07.990+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'ca93dce7-4303-4f8b-8691-596e77472288', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:03:07 GMT'}
+[2026-12-11T12:03:07.990+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385258195200291790659580001888764626"}'
+[2026-12-11T12:03:07.990+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:03:17.083+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:03:27.084+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:03:37.085+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:03:47.086+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:48.087+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:49.088+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:50.090+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:51.091+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:52.091+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:53.093+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:54.094+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:55.095+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:56.096+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:57.097+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:58.098+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:03:59.099+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:00.100+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:01.100+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 4, 0, 802491, tzinfo=Timezone('UTC'))
+[2026-12-11T12:04:01.100+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 39) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 4, 0, 802491, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:04:03.496+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:04:03.511+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:04:03.513+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:04:03.520+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:04:03.520+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:04:03.520+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:04:03.525+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:04:03.525+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:04:03.525+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:04:03.525+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:04:03.526+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:04:03.528+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:04:03.530+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:04:03.530+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:04:03.537+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T12:04:03.542+0000] {standard_task_runner.py:72} INFO - Started process 1812 to run task
+[2026-12-11T12:04:03.545+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1235', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpj3311xh5']
+[2026-12-11T12:04:03.546+0000] {standard_task_runner.py:105} INFO - Job 1235: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:04:03.546+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x78b853b39e40>]
+[2026-12-11T12:04:03.580+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:04:03.621+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:04:03.633+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:04:03.636+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:04:03.637+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:04:03.637+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:04:03.643+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:04:03.929+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170647","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"RUNNING","finalStatus":"UNDEFINED","progress":10.0,"trackingUI":"ApplicationMaster","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170647/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796990467779,"launchTime":1796990467789,"finishedTime":0,"elapsedTime":176067,"amContainerLogs":"http://ip-10-0-3-99.ec2.internal:8042/node/containerlogs/container_1790248871652_170647_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-99.ec2.internal:8042","amRPCAddress":"ip-10-0-3-99.ec2.internal:35813","masterNodeId":"ip-10-0-3-99.ec2.internal:8041","allocatedMB":24960,"allocatedVCores":5,"reservedMB":0,"reservedVCores":0,"runningContainers":5,"memorySeconds":2848785,"vcoreSeconds":602,"queueUsagePercentage":34.090908,"clusterUsagePercentage":34.090908,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"2848785"},"entry":{"key":"vcores","value":"602"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":24960,"vCores":5,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":30592,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":24960},{"attributes":{},"maximumAllocation":0,"minimumAllocation":6,"name":"vcores","resourceType":"COUNTABLE","units":"","value":5}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":5632,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:04:03.937+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:04:03.947+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746
+[2026-12-11T12:04:03.947+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:04:03.947+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:04:03.947+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:04:03.948+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:04:03.949+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:04:03.949+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120403Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+f742c7d26a21c33aee16351777d299087b0addf85d010774ab9ad43aea173c33
+[2026-12-11T12:04:03.949+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120403Z
+20261211/us-east-1/logs/aws4_request
+c28d7e200a7e1781a74174a49c54dbad9f30b40f23bede5fd1b93e6d9e7b74a0
+[2026-12-11T12:04:03.949+0000] {auth.py:435} DEBUG - Signature:
+2b0122e1488372cefc700b6078f2d80352e7b1ec39448cce120b3456496e47ec
+[2026-12-11T12:04:03.950+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:04:04.598+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'fe381755-f423-4e6b-815c-c8b044c834b3', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:04:04 GMT'}
+[2026-12-11T12:04:04.598+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380387013255491405421582669498550018"}'
+[2026-12-11T12:04:04.598+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:04:05.130+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:04:05.130+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:04:05.440+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:04:05.441+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:04:05.455+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:04:05.456+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:04:05.457+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:04:05.457+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120405Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+262c1d301d683a8e1d06cdf92ec19c61765691ca12dc7780e00ec853b64005db
+[2026-12-11T12:04:05.457+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120405Z
+20261211/us-east-1/logs/aws4_request
+2236f76e47ab26181f24a4b271628de59d56dde1a111ef1e48453f796a8ae272
+[2026-12-11T12:04:05.457+0000] {auth.py:435} DEBUG - Signature:
+ac28ab1bad3b45bb35d7366857ee4cf1761c4a30e947092851ad05cd2ca7adca
+[2026-12-11T12:04:05.458+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:04:06.148+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'c4fd0073-133a-4512-adc4-8e31df9147e2', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:04:06 GMT'}
+[2026-12-11T12:04:06.149+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49678482473381973845558496999889294111706055116836570082"}'
+[2026-12-11T12:04:06.149+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:04:15.131+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:04:25.131+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:04:35.132+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:04:45.133+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:46.134+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:47.135+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:48.135+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:49.136+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:50.137+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:51.138+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:52.139+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:53.140+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:54.141+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:55.142+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:56.143+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:57.144+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:58.145+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:04:59.146+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 4, 58, 937087, tzinfo=Timezone('UTC'))
+[2026-12-11T12:04:59.146+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T09:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 40) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 4, 58, 937087, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:05:02.578+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:05:02.590+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:05:02.592+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:05:02.602+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:05:02.603+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:05:02.603+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:05:02.603+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:05:02.603+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:05:02.605+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:05:02.606+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:05:02.606+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:05:02.607+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:05:02.607+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [queued]>
+[2026-12-11T12:05:02.607+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:05:02.615+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 09:50:00+00:00
+[2026-12-11T12:05:02.620+0000] {standard_task_runner.py:72} INFO - Started process 1835 to run task
+[2026-12-11T12:05:02.623+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T09:50:00+00:00', '--job-id', '1236', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp7xh795zu']
+[2026-12-11T12:05:02.624+0000] {standard_task_runner.py:105} INFO - Job 1236: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:05:02.624+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x75ceadb4de40>]
+[2026-12-11T12:05:02.660+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T09:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:05:02.700+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:05:02.713+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:05:02.716+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:05:02.717+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:05:02.717+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:05:02.723+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907
+[2026-12-11T12:05:03.015+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170639","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"KILLED","finalStatus":"KILLED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:8088/cluster/app/application_1790248871652_170639","diagnostics":"Application application_1790248871652_170639 was killed by user dr.who","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796989677218,"launchTime":1796989677225,"finishedTime":1796990340124,"elapsedTime":662906,"amContainerLogs":"http://ip-10-0-3-101.ec2.internal:8042/node/containerlogs/container_1790248871652_170639_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-101.ec2.internal:8042","masterNodeId":"ip-10-0-3-101.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":5143014,"vcoreSeconds":1288,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"5143014"},"entry":{"key":"vcores","value":"1288"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170647","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"SUCCEEDED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170647/","diagnostics":"","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907","priority":0,"startedTime":1796990467779,"launchTime":1796990467789,"finishedTime":1796990673064,"elapsedTime":205285,"amContainerLogs":"http://ip-10-0-3-99.ec2.internal:8042/node/containerlogs/container_1790248871652_170647_01_000003/hadoop","amHostHttpAddress":"ip-10-0-3-99.ec2.internal:8042","amRPCAddress":"ip-10-0-3-99.ec2.internal:35813","masterNodeId":"ip-10-0-3-99.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":3748528,"vcoreSeconds":778,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"3748528"},"entry":{"key":"vcores","value":"778"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:05:03.021+0000] {runner.py:356} INFO - Spark job transition monitoring -> succeeded for tag gameregioncounts-2612110950-5d510a6596ba417ebc8ef045557bc907 (applications: application_1790248871652_170647): YARN application application_1790248871652_170647 finished successfully
+[2026-12-11T12:05:03.036+0000] {__init__.py:77} DEBUG - Lineage called with inlets: [], outlets: []
+[2026-12-11T12:05:03.042+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:05:03.042+0000] {taskinstance.py:352} INFO - Marking task as SUCCESS. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T09:50:00+00:00, execution_date=20261211T095000, start_date=20261211T114746, end_date=20261211T120503
+[2026-12-11T12:05:03.047+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:05:03.048+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:05:03.049+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:05:03.050+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:05:03.050+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120503Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+7eda569bb4718dbf016fd7d8d23caaeadd6392fbdb5264c39a773951fe0c620b
+[2026-12-11T12:05:03.050+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120503Z
+20261211/us-east-1/logs/aws4_request
+e69f456cb4b4600cbd0c7c0871b004146c91bb159af193ac28cf6b84b4e4a2c5
+[2026-12-11T12:05:03.050+0000] {auth.py:435} DEBUG - Signature:
+9f9fb891de4888434e311ee42e9084dcda1ce50497df4106a92b615c813a3803
+[2026-12-11T12:05:03.050+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:05:03.723+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'df0bdeb0-af47-41df-8c09-51e9762a307b', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:05:03 GMT'}
+[2026-12-11T12:05:03.723+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680155329038480600939406515896845598668259241949659138"}'
+[2026-12-11T12:05:03.724+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:05:04.639+0000] {local_task_job_runner.py:266} INFO - Task exited with return code 0
+[2026-12-11T12:05:04.639+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:05:04.653+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:05:04.654+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:05:04.655+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:05:04.655+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T120504Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+adb868542ecbd81a2e71ada51ed8543f14013b17c1879ec834a970942037c666
+[2026-12-11T12:05:04.655+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T120504Z
+20261211/us-east-1/logs/aws4_request
+f896b05bed6993f97bc3871c873bb956e4724987ca8f3668fd8e5f0df8f37bfd
+[2026-12-11T12:05:04.655+0000] {auth.py:435} DEBUG - Signature:
+145a414183718962d315fb462984411818338967706d39cec96a62881232f7ad
+[2026-12-11T12:05:04.656+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:05:05.317+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'a27d217c-5f77-4b7d-b2d2-8fa6d89584ae', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:05:05 GMT'}
+[2026-12-11T12:05:05.317+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388960163822142649773048932249633026"}'
+[2026-12-11T12:05:05.318+0000] {retryhandler.py:211} DEBUG - No retry needed.
+'''
+
+
+A:
+
+• The log shows the full timeout and replacement sequence. I’ll record the timings and confirm the replacement started only after YARN reported the first app killed.
+
+• **Test #4 passed.** The Airflow runner enforced the execution timeout, confirmed cancellation in YARN, and successfully ran a replacement within the same Airflow task try.
+
+- YARN first reported `…170639` as `RUNNING` at 11:48:56 UTC. The runner requested cancellation about 10 minutes later and confirmed `KILLED` at 11:59:58 UTC.
+- A fresh lookup confirmed there was no active application before the runner submitted `…170647` under the same execution tag. The replacement reached `FINISHED/SUCCEEDED`, and Airflow marked the task `SUCCESS` at 12:05:03 UTC.
+
+Recorded in [E2E-08](/workspace/data/.local/MLDE-667-af-spark.md:424).
+
+
+Q:
+
+› OK, I have test#5 logs: '''32d000e3ec4f
+*** Reading remote log from Cloudwatch log_group: mwaa-local-v2.10.3-v.fedulov-Task log_stream: dag_id=games_opensearch/run_id=scheduled__2026-12-11T11_50_00+00_00/task_id=emr_GameRegionCounts__tg.run_spark_job/attempt=1.log.
+[2026-12-11T12:51:26.875+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:51:26.888+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:51:26.890+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:51:26.899+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:51:26.900+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:51:26.900+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:51:26.900+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:51:26.900+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:51:26.900+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:51:26.903+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:51:26.904+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:51:26.904+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:51:26.904+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:51:26.904+0000] {taskinstance.py:2866} INFO - Starting attempt 1 of 2
+[2026-12-11T12:51:26.911+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 11:50:00+00:00
+[2026-12-11T12:51:26.917+0000] {standard_task_runner.py:72} INFO - Started process 2203 to run task
+[2026-12-11T12:51:26.919+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T11:50:00+00:00', '--job-id', '1252', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpy9bqqf5d']
+[2026-12-11T12:51:26.920+0000] {standard_task_runner.py:105} INFO - Job 1252: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:51:26.920+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x7185f6edde40>]
+[2026-12-11T12:51:26.954+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:51:26.981+0000] {taskinstance.py:2384} DEBUG - Clearing XCom data
+[2026-12-11T12:51:27.003+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:51:27.015+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:51:27.019+0000] {taskinstance.py:3132} INFO - Exporting env vars: AIRFLOW_CTX_DAG_OWNER='***' AIRFLOW_CTX_DAG_ID='games_opensearch' AIRFLOW_CTX_TASK_ID='emr_GameRegionCounts__tg.run_spark_job' AIRFLOW_CTX_EXECUTION_DATE='2026-12-11T11:50:00+00:00' AIRFLOW_CTX_TRY_NUMBER='1' AIRFLOW_CTX_DAG_RUN_ID='scheduled__2026-12-11T11:50:00+00:00'
+[2026-12-11T12:51:27.019+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:51:27.020+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:51:27.020+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:51:27.034+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:51:27.335+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{}}
+[2026-12-11T12:51:27.343+0000] {runner.py:362} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: none): No active or successful YARN application. Submitting Spark attempt 1
+[2026-12-11T12:51:27.350+0000] {runner.py:415} INFO - Submitting Spark attempt 1 on 10.0.3.226 with tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:51:27.389+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T12:51:27.419+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T12:51:27.419+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T12:51:27.555+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0xf0e25ad0
+[2026-12-11T12:51:27.555+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T12:51:27.690+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T12:51:27.690+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T12:51:27.824+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T12:51:27.824+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T12:51:27.824+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T12:51:27.824+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T12:51:27.825+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T12:51:27.968+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:51:27.968+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T12:51:27.968+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T12:51:27.969+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:51:27.969+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T12:51:27.969+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T12:51:27.970+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T12:51:28.295+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T12:51:28.295+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T12:51:28.295+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T12:51:28.295+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T12:51:28.295+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T12:51:28.470+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T12:51:28.470+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T12:51:28.470+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T12:51:28.471+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'
+[2026-12-11T12:51:28.471+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'
+[2026-12-11T12:51:28.471+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T12:51:28.615+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T12:51:28.615+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T12:51:28.616+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T12:51:28.834+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T12:51:28.834+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T12:51:28.977+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:51:29.118+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:51:29.118+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T12:51:30.939+0000] {ssh.py:543} INFO - 26/12/11 12:51:30 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T12:51:31.030+0000] {ssh.py:543} INFO - 26/12/11 12:51:30 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T12:51:31.097+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T12:51:31.577+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO Configuration: resource-types.xml not found
+[2026-12-11T12:51:31.578+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T12:51:31.578+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T12:51:31.578+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T12:51:31.579+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO Client: Setting up container launch context for our AM
+[2026-12-11T12:51:31.579+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T12:51:31.583+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 INFO Client: Preparing resources for our AM container
+[2026-12-11T12:51:31.609+0000] {ssh.py:543} INFO - 26/12/11 12:51:31 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T12:51:31.945+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:51:31.953+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:51:31.961+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:51:33.488+0000] {ssh.py:543} INFO - 26/12/11 12:51:33 INFO Client: Uploading resource file:/mnt/tmp/spark-2ad47b05-d86c-4d0c-a778-aefa04dbc6ce/__spark_libs__4150342100241355967.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170723/__spark_libs__4150342100241355967.zip
+[2026-12-11T12:51:34.879+0000] {ssh.py:543} INFO - 26/12/11 12:51:34 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T12:51:34.879+0000] {ssh.py:543} INFO - 26/12/11 12:51:34 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T12:51:34.938+0000] {ssh.py:543} INFO - 26/12/11 12:51:34 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T12:51:34.947+0000] {ssh.py:543} INFO - 26/12/11 12:51:34 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T12:51:34.948+0000] {ssh.py:543} INFO - 26/12/11 12:51:34 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T12:51:34.999+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T12:51:35.000+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T12:51:35.000+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T12:51:35.495+0000] {ssh.py:543} INFO - 26/12/11 12:51:35 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170723/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T12:51:36.988+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:51:36.995+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:51:37.002+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:51:37.197+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170723/hudi-defaults.conf
+[2026-12-11T12:51:37.497+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO Client: Uploading resource file:/mnt/tmp/spark-2ad47b05-d86c-4d0c-a778-aefa04dbc6ce/__spark_conf__4486726738458696370.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170723/__spark_conf__.zip
+[2026-12-11T12:51:37.497+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T12:51:37.498+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T12:51:37.498+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T12:51:37.504+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T12:51:37.505+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T12:51:37.505+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO Client: Submitting application application_1790248871652_170723 to ResourceManager
+[2026-12-11T12:51:37.505+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO YarnClientImpl: Submitted application application_1790248871652_170723
+[2026-12-11T12:51:37.505+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO Client: Application report for application_1790248871652_170723 (state: ACCEPTED)
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO Client:
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 diagnostics: AM container is launched, waiting for AM container to Register with RM
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 start time: 1796993497369
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/
+[2026-12-11T12:51:37.506+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T12:51:37.650+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T12:51:37.650+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-2ad47b05-d86c-4d0c-a778-aefa04dbc6ce
+[2026-12-11T12:51:37.651+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-0c22b863-6ed6-4cdf-a18f-381163a15736
+[2026-12-11T12:51:37.651+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T12:51:37.651+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T12:51:37.651+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T12:51:37.651+0000] {ssh.py:543} INFO - 26/12/11 12:51:37 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T12:51:37.652+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T12:51:37.652+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout='on report for application_1790248871652_170723 (state: ACCEPTED)\r\n26/12/11 12:51:37 INFO Client: \r\n\t client token: N/A\r\n\t diagnostics: AM container is launched, waiting for AM container to Register with RM\r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796993497369\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/\r\n\t user: hadoop\r\n26/12/11 12:51:37 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 12:51:37 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-2ad47b05-d86c-4d0c-a778-aefa04dbc6ce\r\n26/12/11 12:51:37 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-0c22b863-6ed6-4cdf-a18f-381163a15736\r\n26/12/11 12:51:37 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 12:51:37 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 12:51:37 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n'
+ stderr=''
+[2026-12-11T12:51:37.653+0000] {runner.py:452} INFO - Submitted YARN application application_1790248871652_170723
+[2026-12-11T12:51:37.663+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:51:37.752+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T12:51:37.937+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"AM container is launched, waiting for AM container to Register with RM","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":0,"elapsedTime":497,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":2432,"allocatedVCores":1,"reservedMB":0,"reservedVCores":0,"runningContainers":1,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":3.3216782,"clusterUsagePercentage":3.3216782,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:51:37.942+0000] {runner.py:362} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170723): YARN reports application_1790248871652_170723 as ACCEPTED
+[2026-12-11T12:51:37.949+0000] {runner.py:310} INFO - Waiting: JobState(host='10.0.3.226', tag='gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec', phase=<Phase.MONITORING: 'monitoring'>, attempt_number=1, app_id='application_1790248871652_170723', lookup_deadline=None, exec_deadline=None, submission_confirmed=True, failure=None, cleanup_allowed=True); next poll at: None
+[2026-12-11T12:51:37.950+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:51:37.960+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T11:50:00+00:00, execution_date=20261211T115000, start_date=20261211T125126
+[2026-12-11T12:51:37.960+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:51:37.960+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:51:37.961+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:51:37.962+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:51:37.963+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:51:37.963+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125137Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+ff09f6a6c90982c604b22148b69009363d8de463177a218249eb47a1763d45fb
+[2026-12-11T12:51:37.963+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125137Z
+20261211/us-east-1/logs/aws4_request
+7d9fa6926b438868f652b31221594bdcf1e28ae8bed42129df6c0b8dc8fd998f
+[2026-12-11T12:51:37.963+0000] {auth.py:435} DEBUG - Signature:
+094bbef723bd2c8c38e7b1be687cfa5e1afffa4e4cbc5fb80b0358c241d96054
+[2026-12-11T12:51:37.963+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:51:38.806+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd186ca2c-2faa-4db2-8e67-e285f0ff1910', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 12:51:38 GMT'}
+[2026-12-11T12:51:38.807+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T12:51:38.808+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd186ca2c-2faa-4db2-8e67-e285f0ff1910', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '91', 'Date': 'Fri, 11 Dec 2026 12:51:38 GMT'}
+[2026-12-11T12:51:38.808+0000] {parsers.py:242} DEBUG - Response body:
+b'{"__type":"ResourceNotFoundException","message":"The specified log stream does not exist."}'
+[2026-12-11T12:51:38.808+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:51:38.968+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:51:38.968+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:51:38.969+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:51:38.969+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125138Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+ff09f6a6c90982c604b22148b69009363d8de463177a218249eb47a1763d45fb
+[2026-12-11T12:51:38.969+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125138Z
+20261211/us-east-1/logs/aws4_request
+f503ec53270978facc58d9b76d29b392159a2a2a0ee4ca91057143082001065b
+[2026-12-11T12:51:38.969+0000] {auth.py:435} DEBUG - Signature:
+386860a57e945c82a12d4874efe804ee928b7af0035436e5fc97e474064b08ef
+[2026-12-11T12:51:38.970+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:51:39.144+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '09946341-15a6-4578-8d95-b4f3c4745a5c', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:51:39 GMT'}
+[2026-12-11T12:51:39.145+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388963056842075278561587465082110210"}'
+[2026-12-11T12:51:39.145+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:51:39.434+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:51:39.434+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:51:40.062+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:51:40.062+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:51:40.075+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:51:40.076+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:51:40.077+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:51:40.077+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125140Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e94ee2613dc3c67e61dbbb29e478c20473c19960a4533e8deea9739edf9dafc8
+[2026-12-11T12:51:40.077+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125140Z
+20261211/us-east-1/logs/aws4_request
+d1b3eab82cd702c09529885b0b2ce042ad505be1ec2a575e6ce6274d8419e4fd
+[2026-12-11T12:51:40.077+0000] {auth.py:435} DEBUG - Signature:
+8683006eb1f8666abeff7aa811002b84e651e91e720732a2cb3467cdc176d85f
+[2026-12-11T12:51:40.078+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:51:40.742+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '8bff978f-5b0a-4763-abbc-030ceb1bf835', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:51:40 GMT'}
+[2026-12-11T12:51:40.743+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680988235177653717074441896936646403057724235062444850"}'
+[2026-12-11T12:51:40.743+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:51:49.435+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:51:59.436+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:52:09.437+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:52:19.438+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:20.439+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:21.440+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:22.442+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:23.444+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:24.444+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:25.446+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:26.447+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:27.448+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:28.449+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:29.450+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:30.450+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:31.451+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:32.452+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:52:33.453+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 52, 32, 949949, tzinfo=Timezone('UTC'))
+[2026-12-11T12:52:33.453+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T11:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 41) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 52, 32, 949949, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:52:35.953+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:52:35.967+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:52:35.969+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:52:35.975+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:52:35.975+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:52:35.975+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:52:35.979+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:52:35.979+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:52:35.979+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:52:35.981+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:52:35.981+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:52:35.983+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:52:35.983+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:52:35.983+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:52:35.990+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 11:50:00+00:00
+[2026-12-11T12:52:35.995+0000] {standard_task_runner.py:72} INFO - Started process 2228 to run task
+[2026-12-11T12:52:35.998+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T11:50:00+00:00', '--job-id', '1253', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmph6cpt53l']
+[2026-12-11T12:52:35.998+0000] {standard_task_runner.py:105} INFO - Job 1253: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:52:35.999+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x75ea0b17de40>]
+[2026-12-11T12:52:36.036+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:52:36.077+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:52:36.090+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:52:36.093+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:52:36.093+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:52:36.094+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:52:36.099+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:52:36.370+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:52:36.377+0000] {runner.py:362} INFO - Spark job transition monitoring -> ready for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170723): YARN application application_1790248871652_170723: FINISHED/FAILED
+[2026-12-11T12:52:36.385+0000] {runner.py:310} INFO - Waiting: JobState(host='10.0.3.226', tag='gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec', phase=<Phase.READY: 'ready'>, attempt_number=1, app_id='application_1790248871652_170723', lookup_deadline=None, exec_deadline=None, submission_confirmed=False, failure=None, cleanup_allowed=True); next poll at: None
+[2026-12-11T12:52:36.386+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:52:36.394+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T11:50:00+00:00, execution_date=20261211T115000, start_date=20261211T125126
+[2026-12-11T12:52:36.394+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:52:36.394+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:52:36.395+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:52:36.396+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:52:36.397+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:52:36.397+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125236Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+676b89d95dfad0a6e2f24aa6a69f2f1b30d35dc69f6963eade1a796decd7594e
+[2026-12-11T12:52:36.397+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125236Z
+20261211/us-east-1/logs/aws4_request
+887a623c59d198023fe8b16d88c2f32e5bfecd580f895d7a60db95580a7b62a6
+[2026-12-11T12:52:36.397+0000] {auth.py:435} DEBUG - Signature:
+3626fc583e60074b962899db58d0c1c50dc63bdd02b96199638005707e9743ad
+[2026-12-11T12:52:36.397+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:52:37.057+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '57df069a-034e-448b-9962-c91f442596d7', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:52:36 GMT'}
+[2026-12-11T12:52:37.057+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680988235177653717074441920193961320803964146350555954"}'
+[2026-12-11T12:52:37.058+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:52:37.484+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:52:37.484+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:52:37.898+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:52:37.898+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:52:37.918+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:52:37.919+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:52:37.920+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:52:37.920+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125237Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+b11482564ec5e40c8aa028515af1a5323f29ee41e61d917276ac6a0b46a1ce8b
+[2026-12-11T12:52:37.920+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125237Z
+20261211/us-east-1/logs/aws4_request
+0e799485ec5cc8e185d27aafa4051dab7840edd038ffc7b0c983d2a480bdfb46
+[2026-12-11T12:52:37.920+0000] {auth.py:435} DEBUG - Signature:
+9e321b0487985da4c9777c8ed9368bdfd92dea66d6207a4f6a8fc239f6c86a61
+[2026-12-11T12:52:37.920+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:52:38.560+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '7f4a33dd-087b-4e1f-82f4-f196124b253e', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:52:38 GMT'}
+[2026-12-11T12:52:38.560+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380388010412566272336750461774202626"}'
+[2026-12-11T12:52:38.561+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:52:47.485+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:52:57.486+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:53:07.486+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:53:17.487+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:18.489+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:19.490+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:20.490+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:21.492+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:22.493+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:23.494+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:24.495+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:25.495+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:26.496+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:27.496+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:28.496+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:29.497+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:30.498+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:53:31.499+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 53, 31, 385860, tzinfo=Timezone('UTC'))
+[2026-12-11T12:53:31.499+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T11:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 42) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 53, 31, 385860, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:53:33.598+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:53:33.610+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:53:33.612+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:53:33.620+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:53:33.624+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:53:33.624+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:53:33.624+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:53:33.624+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:53:33.624+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:53:33.626+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:53:33.628+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:53:33.628+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:53:33.628+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:53:33.628+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:53:33.635+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 11:50:00+00:00
+[2026-12-11T12:53:33.641+0000] {standard_task_runner.py:72} INFO - Started process 2251 to run task
+[2026-12-11T12:53:33.643+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T11:50:00+00:00', '--job-id', '1254', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmp935lo4hp']
+[2026-12-11T12:53:33.644+0000] {standard_task_runner.py:105} INFO - Job 1254: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:53:33.644+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x76fcffb25e40>]
+[2026-12-11T12:53:33.679+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:53:33.720+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:53:33.733+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:53:33.736+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:53:33.737+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:53:33.737+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:53:33.744+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:53:34.034+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:53:34.041+0000] {runner.py:362} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170723): No active or successful YARN application. Submitting Spark attempt 2
+[2026-12-11T12:53:34.049+0000] {runner.py:415} INFO - Submitting Spark attempt 2 on 10.0.3.226 with tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:53:34.089+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T12:53:34.121+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T12:53:34.121+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T12:53:34.270+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0xf9ea3f50
+[2026-12-11T12:53:34.270+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T12:53:34.414+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T12:53:34.414+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T12:53:34.617+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T12:53:34.617+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T12:53:34.617+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T12:53:34.618+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T12:53:34.619+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T12:53:34.619+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T12:53:34.619+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T12:53:34.619+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T12:53:34.619+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T12:53:34.778+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:53:34.779+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T12:53:34.779+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T12:53:34.779+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:53:34.780+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T12:53:34.780+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T12:53:34.780+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T12:53:35.083+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T12:53:35.084+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T12:53:35.084+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T12:53:35.084+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T12:53:35.084+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T12:53:35.269+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T12:53:35.269+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T12:53:35.270+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T12:53:35.270+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'
+[2026-12-11T12:53:35.271+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'
+[2026-12-11T12:53:35.271+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T12:53:35.415+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T12:53:35.415+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T12:53:35.415+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T12:53:35.609+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T12:53:35.609+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T12:53:35.756+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:53:35.919+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:53:35.920+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T12:53:37.739+0000] {ssh.py:543} INFO - 26/12/11 12:53:37 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T12:53:37.832+0000] {ssh.py:543} INFO - 26/12/11 12:53:37 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T12:53:37.899+0000] {ssh.py:543} INFO - 26/12/11 12:53:37 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T12:53:38.316+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO Configuration: resource-types.xml not found
+[2026-12-11T12:53:38.317+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T12:53:38.329+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T12:53:38.329+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T12:53:38.336+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO Client: Setting up container launch context for our AM
+[2026-12-11T12:53:38.337+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T12:53:38.341+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 INFO Client: Preparing resources for our AM container
+[2026-12-11T12:53:38.369+0000] {ssh.py:543} INFO - 26/12/11 12:53:38 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T12:53:38.668+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:53:38.675+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:53:38.685+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:53:40.079+0000] {ssh.py:543} INFO - 26/12/11 12:53:40 INFO Client: Uploading resource file:/mnt/tmp/spark-eb68d7a9-afc6-4c92-a3bc-7ff839952826/__spark_libs__15010019394654482472.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170724/__spark_libs__15010019394654482472.zip
+[2026-12-11T12:53:42.739+0000] {ssh.py:543} INFO - 26/12/11 12:53:42 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T12:53:42.739+0000] {ssh.py:543} INFO - 26/12/11 12:53:42 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T12:53:42.802+0000] {ssh.py:543} INFO - 26/12/11 12:53:42 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T12:53:42.809+0000] {ssh.py:543} INFO - 26/12/11 12:53:42 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T12:53:42.810+0000] {ssh.py:543} INFO - 26/12/11 12:53:42 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T12:53:42.857+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T12:53:42.857+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T12:53:42.857+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T12:53:43.417+0000] {ssh.py:543} INFO - 26/12/11 12:53:43 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170724/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T12:53:43.710+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:53:43.715+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:53:43.724+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:53:44.854+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170724/hudi-defaults.conf
+[2026-12-11T12:53:44.982+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO Client: Uploading resource file:/mnt/tmp/spark-eb68d7a9-afc6-4c92-a3bc-7ff839952826/__spark_conf__835688823436568074.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170724/__spark_conf__.zip
+[2026-12-11T12:53:45.030+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T12:53:45.030+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T12:53:45.035+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T12:53:45.035+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T12:53:45.036+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T12:53:45.055+0000] {ssh.py:543} INFO - 26/12/11 12:53:44 INFO Client: Submitting application application_1790248871652_170724 to ResourceManager
+[2026-12-11T12:53:45.080+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO YarnClientImpl: Submitted application application_1790248871652_170724
+[2026-12-11T12:53:45.089+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO Client: Application report for application_1790248871652_170724 (state: ACCEPTED)
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO Client:
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 diagnostics: [Fri Dec 11 12:53:44 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:73216, vCores:52> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 99.543816 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:72882, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ;
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 start time: 1796993624991
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/
+[2026-12-11T12:53:45.090+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T12:53:45.117+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T12:53:45.117+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-eb68d7a9-afc6-4c92-a3bc-7ff839952826
+[2026-12-11T12:53:45.118+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-864b59b4-b5b0-4992-9253-2a394a3d3ebe
+[2026-12-11T12:53:45.118+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T12:53:45.118+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T12:53:45.119+0000] {ssh.py:543} INFO - 26/12/11 12:53:45 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T12:53:45.153+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T12:53:45.154+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T12:53:45.154+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout="'s capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:72882, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ; \r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796993624991\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/\r\n\t user: hadoop\r\n26/12/11 12:53:45 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 12:53:45 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-eb68d7a9-afc6-4c92-a3bc-7ff839952826\r\n26/12/11 12:53:45 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-864b59b4-b5b0-4992-9253-2a394a3d3ebe\r\n26/12/11 12:53:45 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 12:53:45 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 12:53:45 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n"
+ stderr=''
+[2026-12-11T12:53:45.154+0000] {runner.py:452} INFO - Submitted YARN application application_1790248871652_170724
+[2026-12-11T12:53:45.164+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:53:45.254+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T12:53:45.450+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"[Fri Dec 11 12:53:44 +0000 2026] Application is Activated, waiting for resources to be assigned for AM.  Details : AM Partition = <DEFAULT_PARTITION> ; Partition Resource = <memory:73216, vCores:52> ; Queue's Absolute capacity = 100.0 % ; Queue's Absolute used capacity = 99.543816 % ; Queue's Absolute max capacity = 100.0 % ; Queue's capacity (absolute resource) = <memory:73216, vCores:52> ; Queue's used capacity (absolute resource) = <memory:72882, vCores:15> ; Queue's max capacity (absolute resource) = <memory:73216, vCores:52> ; ","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":0,"finishedTime":0,"elapsedTime":382,"masterNodeId":"","allocatedMB":0,"allocatedVCores":0,"reservedMB":0,"reservedVCores":0,"runningContainers":0,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"resourceRequests":[{"priority":0,"allocationRequestId":-1,"resourceName":"*","capability":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"numContainers":1,"relaxLocality":true,"nodeLabelExpression":"","executionTypeRequest":{"executionType":"GUARANTEED","enforceExecutionType":false}}],"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:53:45.458+0000] {runner.py:362} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170724): YARN reports application_1790248871652_170724 as ACCEPTED
+[2026-12-11T12:53:45.465+0000] {runner.py:310} INFO - Waiting: JobState(host='10.0.3.226', tag='gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec', phase=<Phase.MONITORING: 'monitoring'>, attempt_number=2, app_id='application_1790248871652_170724', lookup_deadline=None, exec_deadline=None, submission_confirmed=True, failure=None, cleanup_allowed=True); next poll at: None
+[2026-12-11T12:53:45.466+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:53:45.475+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T11:50:00+00:00, execution_date=20261211T115000, start_date=20261211T125126
+[2026-12-11T12:53:45.475+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:53:45.475+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:53:45.475+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:53:45.476+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:53:45.477+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:53:45.477+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125345Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+ffead1bda717b1b6ff30231db15df1f3ec9956dfaf12e8ab9df300d8098eead4
+[2026-12-11T12:53:45.477+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125345Z
+20261211/us-east-1/logs/aws4_request
+fb9cc7a4d589b29e0731db78832fa0ff01fb3ee168199da5fe596389748b2340
+[2026-12-11T12:53:45.478+0000] {auth.py:435} DEBUG - Signature:
+d6e600654ce78d83e802099d4300cc6210738af9cb89463d29fb834343a7947e
+[2026-12-11T12:53:45.478+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:53:46.299+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'ca197cc5-74b0-41cc-9554-3444a8bc928f', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:53:46 GMT'}
+[2026-12-11T12:53:46.299+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680988235177653717074441949035304599350177177679168306"}'
+[2026-12-11T12:53:46.300+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:53:46.533+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:53:46.533+0000] {temporal.py:74} INFO - 53 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:53:47.186+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:53:47.186+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:53:47.198+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:53:47.198+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:53:47.199+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:53:47.199+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125347Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+3bd05c9055e7f7fff7ab8908c39495887fea25cc06d0c783432e076d6c12d7d3
+[2026-12-11T12:53:47.199+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125347Z
+20261211/us-east-1/logs/aws4_request
+4c7448b10af59569f403a6b46f6b4d71e9f9631b0c6357d8550214f08662755b
+[2026-12-11T12:53:47.199+0000] {auth.py:435} DEBUG - Signature:
+cdf74834917959a30b8667afa151d973713ad2b6f612fc7b96821fccfa884e3f
+[2026-12-11T12:53:47.200+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:53:47.895+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'a8eaa8c7-003b-44ca-9461-6f634c503d18', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:53:47 GMT'}
+[2026-12-11T12:53:47.895+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914705894478376151598608035623208706"}'
+[2026-12-11T12:53:47.896+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:53:56.534+0000] {temporal.py:74} INFO - 43 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:54:06.535+0000] {temporal.py:74} INFO - 33 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:54:16.536+0000] {temporal.py:74} INFO - 23 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:54:26.537+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:27.538+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:28.539+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:29.540+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:30.541+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:31.542+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:32.543+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:33.544+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:34.545+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:35.545+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:36.546+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:37.547+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:38.547+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:39.548+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:54:40.549+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 54, 40, 465750, tzinfo=Timezone('UTC'))
+[2026-12-11T12:54:40.549+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T11:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 43) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 54, 40, 465750, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:54:43.321+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:54:43.335+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:54:43.337+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:54:43.345+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:54:43.345+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:54:43.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:54:43.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:54:43.350+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:54:43.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:54:43.351+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:54:43.351+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:54:43.354+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:54:43.355+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:54:43.355+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:54:43.364+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 11:50:00+00:00
+[2026-12-11T12:54:43.370+0000] {standard_task_runner.py:72} INFO - Started process 2276 to run task
+[2026-12-11T12:54:43.374+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T11:50:00+00:00', '--job-id', '1255', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpx8h6gtug']
+[2026-12-11T12:54:43.374+0000] {standard_task_runner.py:105} INFO - Job 1255: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:54:43.375+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x723ed1f71e40>]
+[2026-12-11T12:54:43.411+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:54:43.453+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:54:43.466+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:54:43.469+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:54:43.470+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:54:43.470+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:54:43.477+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:54:43.775+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:54:43.782+0000] {runner.py:362} INFO - Spark job transition monitoring -> ready for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170724): YARN application application_1790248871652_170724: FINISHED/FAILED
+[2026-12-11T12:54:43.791+0000] {runner.py:310} INFO - Waiting: JobState(host='10.0.3.226', tag='gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec', phase=<Phase.READY: 'ready'>, attempt_number=2, app_id='application_1790248871652_170724', lookup_deadline=None, exec_deadline=None, submission_confirmed=False, failure=None, cleanup_allowed=True); next poll at: None
+[2026-12-11T12:54:43.792+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:54:43.801+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T11:50:00+00:00, execution_date=20261211T115000, start_date=20261211T125126
+[2026-12-11T12:54:43.801+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:54:43.801+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:54:43.802+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:54:43.803+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:54:43.804+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:54:43.804+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125443Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+41d755d577f2da47dc9d916c2d07030c79d40532c28f277593302549be41c705
+[2026-12-11T12:54:43.804+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125443Z
+20261211/us-east-1/logs/aws4_request
+d6b9fb511a21db117a6bde34b947a902c2f4fb1172b92f404da6f1e6c9c3fcf1
+[2026-12-11T12:54:43.804+0000] {auth.py:435} DEBUG - Signature:
+24801ae8457628a6b8e5c5200d413fc17c47498afd6ee047e76f38ccfc54a859
+[2026-12-11T12:54:43.805+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:54:44.474+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': '634c0e19-edb9-49b3-828b-ec0c039969f0', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:54:44 GMT'}
+[2026-12-11T12:54:44.475+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49677898003364806857380388052582316712134253992529102594"}'
+[2026-12-11T12:54:44.475+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:54:44.580+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:54:44.580+0000] {temporal.py:74} INFO - 54 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:54:45.309+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:54:45.310+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:54:45.336+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:54:45.337+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:54:45.341+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:54:45.341+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125445Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+463924845a548c9829270f5b07317b351305315adc6190c3fa85fdad3ae9c642
+[2026-12-11T12:54:45.341+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125445Z
+20261211/us-east-1/logs/aws4_request
+b43d722f6a1f50bea1d96cea05afdd15bf6ab2ae45fe076be9699ecfba4d567a
+[2026-12-11T12:54:45.342+0000] {auth.py:435} DEBUG - Signature:
+da4b28a538ba374f15f87ff4a260ef07d23f7ccf1ec5ef95a76f0942467d2f13
+[2026-12-11T12:54:45.342+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:54:46.029+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'ffd0e764-9e77-47a8-86f7-ba2553ca30c9', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:54:45 GMT'}
+[2026-12-11T12:54:46.030+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914705934067069966518873605456004866"}'
+[2026-12-11T12:54:46.030+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:54:54.581+0000] {temporal.py:74} INFO - 44 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:55:04.582+0000] {temporal.py:74} INFO - 34 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:55:14.583+0000] {temporal.py:74} INFO - 24 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:55:24.584+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:25.584+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:26.586+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:27.587+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:28.588+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:29.589+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:30.590+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:31.590+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:32.591+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:33.592+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:34.593+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:35.595+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:36.595+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:37.596+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:38.597+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:55:39.599+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 55, 38, 791737, tzinfo=Timezone('UTC'))
+[2026-12-11T12:55:39.599+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T11:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 44) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 55, 38, 791737, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:55:42.325+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:55:42.338+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:55:42.340+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:55:42.347+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:55:42.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:55:42.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:55:42.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:55:42.350+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:55:42.350+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:55:42.354+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:55:42.354+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:55:42.354+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:55:42.355+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:55:42.355+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:55:42.362+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 11:50:00+00:00
+[2026-12-11T12:55:42.367+0000] {standard_task_runner.py:72} INFO - Started process 2299 to run task
+[2026-12-11T12:55:42.370+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T11:50:00+00:00', '--job-id', '1256', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmppj2493bf']
+[2026-12-11T12:55:42.370+0000] {standard_task_runner.py:105} INFO - Job 1256: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:55:42.371+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x70335ec69e40>]
+[2026-12-11T12:55:42.406+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:55:42.448+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:55:42.461+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:55:42.464+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:55:42.465+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:55:42.465+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:55:42.472+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:55:42.778+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:55:42.788+0000] {runner.py:362} INFO - Spark job transition ready -> looking_up for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170724): No active or successful YARN application. Submitting Spark attempt 3
+[2026-12-11T12:55:42.797+0000] {runner.py:415} INFO - Submitting Spark attempt 3 on 10.0.3.226 with tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:55:42.837+0000] {base.py:84} INFO - Retrieving connection 'BATCH_EMR_SSH_CONNECTION'
+[2026-12-11T12:55:42.867+0000] {ssh.py:298} DEBUG - Creating SSH client for conn_id: BATCH_EMR_SSH_CONNECTION
+[2026-12-11T12:55:42.867+0000] {ssh.py:312} WARNING - No Host Key Verification. This won't protect against Man-In-The-Middle attacks
+[2026-12-11T12:55:43.014+0000] {transport.py:1944} DEBUG - starting thread (client mode): 0x58a76650
+[2026-12-11T12:55:43.015+0000] {transport.py:1944} DEBUG - Local version/idstring: SSH-2.0-paramiko_3.5.0
+[2026-12-11T12:55:43.148+0000] {transport.py:1944} DEBUG - Remote version/idstring: SSH-2.0-OpenSSH_9.9
+[2026-12-11T12:55:43.149+0000] {transport.py:1944} INFO - Connected (version 2.0, client OpenSSH_9.9)
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - === Key exchange possibilities ===
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - kex algos: curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group14-sha256, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512, ext-info-s, kex-strict-s-v00@openssh.com
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - server key: ecdsa-sha2-nistp256, ssh-ed25519
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - client encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - server encrypt: aes256-gcm@openssh.com, chacha20-poly1305@openssh.com, aes256-ctr, aes128-gcm@openssh.com, aes128-ctr
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - client mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - server mac: hmac-sha2-256-etm@openssh.com, hmac-sha1-etm@openssh.com, umac-128-etm@openssh.com, hmac-sha2-512-etm@openssh.com, hmac-sha2-256, hmac-sha1, umac-128@openssh.com, hmac-sha2-512
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - client compress: none, zlib@openssh.com
+[2026-12-11T12:55:43.281+0000] {transport.py:1944} DEBUG - server compress: none, zlib@openssh.com
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - client lang: <none>
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - server lang: <none>
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - kex follows: False
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - === Key exchange agreements ===
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - Strict kex mode: True
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - Kex: curve25519-sha256@libssh.org
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - HostKey: ssh-ed25519
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - Cipher: aes128-ctr
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - MAC: hmac-sha2-256
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - Compression: zlib@openssh.com
+[2026-12-11T12:55:43.282+0000] {transport.py:1944} DEBUG - === End of kex handshake ===
+[2026-12-11T12:55:43.430+0000] {transport.py:1944} DEBUG - Resetting outbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:55:43.430+0000] {transport.py:1944} DEBUG - kex engine KexCurve25519 specified hash_algo <built-in function openssl_sha256>
+[2026-12-11T12:55:43.431+0000] {transport.py:1944} DEBUG - Switch to new keys ...
+[2026-12-11T12:55:43.431+0000] {transport.py:1944} DEBUG - Resetting inbound seqno after NEWKEYS due to strict mode
+[2026-12-11T12:55:43.431+0000] {transport.py:1944} DEBUG - Adding ssh-ed25519 host key for 10.0.3.226: b'0e2249509fbc5ac1259fa7576a5edf9c'
+[2026-12-11T12:55:43.432+0000] {transport.py:1944} DEBUG - Trying SSH key b'0a05ad75a355bb98663b25f929f9c81b'
+[2026-12-11T12:55:43.432+0000] {transport.py:1944} DEBUG - Got EXT_INFO: {'server-sig-algs': b'ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512', 'publickey-hostbound@openssh.com': b'0', 'ping@openssh.com': b'0'}
+[2026-12-11T12:55:43.896+0000] {transport.py:1944} DEBUG - userauth is OK
+[2026-12-11T12:55:43.896+0000] {transport.py:1944} DEBUG - Finalizing pubkey algorithm for key of type 'ssh-rsa'
+[2026-12-11T12:55:43.897+0000] {transport.py:1944} DEBUG - Our pubkey algorithm list: ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa']
+[2026-12-11T12:55:43.897+0000] {transport.py:1944} DEBUG - Server-side algorithm list: ['ecdsa-sha2-nistp256', 'sk-ecdsa-sha2-nistp256@openssh.com', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'rsa-sha2-256', 'rsa-sha2-512']
+[2026-12-11T12:55:43.897+0000] {transport.py:1944} DEBUG - Agreed upon 'rsa-sha2-512' pubkey algorithm
+[2026-12-11T12:55:44.088+0000] {transport.py:1944} INFO - Authentication (publickey) successful!
+[2026-12-11T12:55:44.089+0000] {transport.py:1944} DEBUG - Switching on outbound compression ...
+[2026-12-11T12:55:44.089+0000] {transport.py:1944} DEBUG - Switching on inbound compression ...
+[2026-12-11T12:55:44.089+0000] {remote.py:54} DEBUG - SSH command for 10.0.3.226: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'
+[2026-12-11T12:55:44.090+0000] {ssh.py:497} INFO - Running command: timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'
+[2026-12-11T12:55:44.090+0000] {channel.py:1210} DEBUG - [chan 0] Max packet in: 32768 bytes
+[2026-12-11T12:55:44.234+0000] {transport.py:1944} DEBUG - Received global request "hostkeys-00@openssh.com"
+[2026-12-11T12:55:44.234+0000] {transport.py:1944} DEBUG - Rejecting "hostkeys-00@openssh.com" global request from server.
+[2026-12-11T12:55:44.234+0000] {transport.py:1944} DEBUG - Debug msg: b'/home/hadoop/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding'
+[2026-12-11T12:55:44.434+0000] {channel.py:1210} DEBUG - [chan 0] Max packet out: 32768 bytes
+[2026-12-11T12:55:44.434+0000] {transport.py:1944} DEBUG - Secsh channel 0 opened.
+[2026-12-11T12:55:44.571+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:55:44.717+0000] {channel.py:1210} DEBUG - [chan 0] Sesch channel 0 request ok
+[2026-12-11T12:55:44.717+0000] {channel.py:1210} DEBUG - [chan 0] EOF sent (0)
+[2026-12-11T12:55:46.512+0000] {ssh.py:543} INFO - 26/12/11 12:55:46 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+[2026-12-11T12:55:46.602+0000] {ssh.py:543} INFO - 26/12/11 12:55:46 WARN DependencyUtils: Skip remote jar s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar.
+[2026-12-11T12:55:46.667+0000] {ssh.py:543} INFO - 26/12/11 12:55:46 INFO DefaultNoHARMFailoverProxyProvider: Connecting to ResourceManager at ip-10-0-3-226.ec2.internal/10.0.3.226:8032
+[2026-12-11T12:55:47.074+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO Configuration: resource-types.xml not found
+[2026-12-11T12:55:47.074+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO ResourceUtils: Unable to find 'resource-types.xml'.
+[2026-12-11T12:55:47.083+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO Client: Verifying our application has not requested more than the maximum memory capability of the cluster (5632 MB per container)
+[2026-12-11T12:55:47.084+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO Client: Will allocate AM container, with 2432 MB memory including 384 MB overhead
+[2026-12-11T12:55:47.084+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO Client: Setting up container launch context for our AM
+[2026-12-11T12:55:47.089+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO Client: Setting up the launch environment for our AM container
+[2026-12-11T12:55:47.097+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 INFO Client: Preparing resources for our AM container
+[2026-12-11T12:55:47.123+0000] {ssh.py:543} INFO - 26/12/11 12:55:47 WARN Client: Neither spark.yarn.jars nor spark.yarn.archive is set, falling back to uploading libraries under SPARK_HOME.
+[2026-12-11T12:55:47.396+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:55:47.402+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:55:47.411+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:55:48.836+0000] {ssh.py:543} INFO - 26/12/11 12:55:48 INFO Client: Uploading resource file:/mnt/tmp/spark-d694e283-c7ff-402c-96a1-c4f2e37e11b5/__spark_libs__9534637054606257888.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170725/__spark_libs__9534637054606257888.zip
+[2026-12-11T12:55:49.788+0000] {ssh.py:543} INFO - 26/12/11 12:55:49 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.sts.endpoint to S3A config fs.s3a.assumed.role.sts.endpoint
+[2026-12-11T12:55:49.789+0000] {ssh.py:543} INFO - 26/12/11 12:55:49 INFO EMRFSToS3AConfigMapping: Mapping EMRFS config fs.s3.buffer.dir to S3A config fs.s3a.buffer.dir
+[2026-12-11T12:55:49.853+0000] {ssh.py:543} INFO - 26/12/11 12:55:49 INFO MetricsConfig: Loaded properties from hadoop-metrics2.properties
+[2026-12-11T12:55:49.862+0000] {ssh.py:543} INFO - 26/12/11 12:55:49 INFO MetricsSystemImpl: Scheduled Metric snapshot period at 300 second(s).
+[2026-12-11T12:55:49.863+0000] {ssh.py:543} INFO - 26/12/11 12:55:49 INFO MetricsSystemImpl: s3a-file-system metrics system started
+[2026-12-11T12:55:49.909+0000] {ssh.py:543} INFO - SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+[2026-12-11T12:55:49.910+0000] {ssh.py:543} INFO - SLF4J: Defaulting to no-operation (NOP) logger implementation
+[2026-12-11T12:55:49.910+0000] {ssh.py:543} INFO - SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[2026-12-11T12:55:50.454+0000] {ssh.py:543} INFO - 26/12/11 12:55:50 INFO Client: Uploading resource s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170725/etl_3.5.5_2.12-0.0.241-all.jar
+[2026-12-11T12:55:51.897+0000] {ssh.py:543} INFO - 26/12/11 12:55:51 INFO Client: Uploading resource file:/etc/hudi/conf.dist/hudi-defaults.conf -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170725/hudi-defaults.conf
+[2026-12-11T12:55:52.036+0000] {ssh.py:543} INFO - 26/12/11 12:55:51 INFO Client: Uploading resource file:/mnt/tmp/spark-d694e283-c7ff-402c-96a1-c4f2e37e11b5/__spark_conf__859860268628749995.zip -> hdfs://ip-10-0-3-226.ec2.internal:8020/user/hadoop/.sparkStaging/application_1790248871652_170725/__spark_conf__.zip
+[2026-12-11T12:55:52.085+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO SecurityManager: Changing view acls to: hadoop
+[2026-12-11T12:55:52.086+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO SecurityManager: Changing modify acls to: hadoop
+[2026-12-11T12:55:52.086+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO SecurityManager: Changing view acls groups to:
+[2026-12-11T12:55:52.086+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO SecurityManager: Changing modify acls groups to:
+[2026-12-11T12:55:52.086+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: hadoop; groups with view permissions: EMPTY; users with modify permissions: hadoop; groups with modify permissions: EMPTY
+[2026-12-11T12:55:52.112+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO Client: Submitting application application_1790248871652_170725 to ResourceManager
+[2026-12-11T12:55:52.135+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO YarnClientImpl: Submitted application application_1790248871652_170725
+[2026-12-11T12:55:52.140+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO Client: Application report for application_1790248871652_170725 (state: ACCEPTED)
+[2026-12-11T12:55:52.140+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO Client:
+[2026-12-11T12:55:52.140+0000] {ssh.py:543} INFO - 	 client token: N/A
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 diagnostics: AM container is launched, waiting for AM container to Register with RM
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 ApplicationMaster host: N/A
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 ApplicationMaster RPC port: -1
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 queue: root.default
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 start time: 1796993752047
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 final status: UNDEFINED
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170725/
+[2026-12-11T12:55:52.141+0000] {ssh.py:543} INFO - 	 user: hadoop
+[2026-12-11T12:55:52.166+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO ShutdownHookManager: Shutdown hook called
+[2026-12-11T12:55:52.166+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-d694e283-c7ff-402c-96a1-c4f2e37e11b5
+[2026-12-11T12:55:52.166+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-668c969a-4580-47ea-87f3-1cdc0c4d4c0d
+[2026-12-11T12:55:52.166+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...
+[2026-12-11T12:55:52.167+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.
+[2026-12-11T12:55:52.167+0000] {ssh.py:543} INFO - 26/12/11 12:55:52 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.
+[2026-12-11T12:55:52.222+0000] {channel.py:1210} DEBUG - [chan 0] EOF received (0)
+[2026-12-11T12:55:52.223+0000] {remote.py:69} INFO - SSH command `timeout --kill-after=10s 300s spark-submit --conf spark.yarn.maxAppAttempts=1 --name GameRegionCounts --class com.gameram.batch.games.GameRegionCounts --master yarn --deploy-mode cluster --conf spark.yarn.submit.waitAppCompletion=false --conf spark.yarn.tags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec s3://gameram-personal/v.fedulov/etl_3.5.5_2.12-0.0.241-all.jar s3://gameram-jobs/data/etl/v0.0.241/batch/gameRegionCounts.yaml s3://gameram-jobs/data/etl/v0.0.241/batch/clickhouseConfig.yaml *** '2026-11-27 11:2026-12-11 11'` on host `10.0.3.226` completed with exit code `0`
+[2026-12-11T12:55:52.223+0000] {remote.py:75} DEBUG - SSH output tails (last 1024 characters): stdout='on report for application_1790248871652_170725 (state: ACCEPTED)\r\n26/12/11 12:55:52 INFO Client: \r\n\t client token: N/A\r\n\t diagnostics: AM container is launched, waiting for AM container to Register with RM\r\n\t ApplicationMaster host: N/A\r\n\t ApplicationMaster RPC port: -1\r\n\t queue: root.default\r\n\t start time: 1796993752047\r\n\t final status: UNDEFINED\r\n\t tracking URL: http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170725/\r\n\t user: hadoop\r\n26/12/11 12:55:52 INFO ShutdownHookManager: Shutdown hook called\r\n26/12/11 12:55:52 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-d694e283-c7ff-402c-96a1-c4f2e37e11b5\r\n26/12/11 12:55:52 INFO ShutdownHookManager: Deleting directory /mnt/tmp/spark-668c969a-4580-47ea-87f3-1cdc0c4d4c0d\r\n26/12/11 12:55:52 INFO MetricsSystemImpl: Stopping s3a-file-system metrics system...\r\n26/12/11 12:55:52 INFO MetricsSystemImpl: s3a-file-system metrics system stopped.\r\n26/12/11 12:55:52 INFO MetricsSystemImpl: s3a-file-system metrics system shutdown complete.\r\n'
+ stderr=''
+[2026-12-11T12:55:52.224+0000] {runner.py:452} INFO - Submitted YARN application application_1790248871652_170725
+[2026-12-11T12:55:52.233+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:55:52.323+0000] {transport.py:1944} DEBUG - EOF in transport thread
+[2026-12-11T12:55:52.436+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:55:52.442+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:55:52.449+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:55:52.507+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170725","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"ACCEPTED","finalStatus":"UNDEFINED","progress":0.0,"trackingUI":"UNASSIGNED","diagnostics":"AM container is launched, waiting for AM container to Register with RM","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993752047,"launchTime":1796993752056,"finishedTime":0,"elapsedTime":391,"amContainerLogs":"http://ip-10-0-3-40.ec2.internal:8042/node/containerlogs/container_1790248871652_170725_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-40.ec2.internal:8042","masterNodeId":"ip-10-0-3-40.ec2.internal:8041","allocatedMB":2432,"allocatedVCores":1,"reservedMB":0,"reservedVCores":0,"runningContainers":1,"memorySeconds":0,"vcoreSeconds":0,"queueUsagePercentage":3.3216782,"clusterUsagePercentage":3.3216782,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"0"},"entry":{"key":"vcores","value":"0"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"NOT_START","unmanagedApplication":false,"amNodeLabelExpression":"","resourceInfo":{"resourceUsagesByPartition":[{"partitionName":"","used":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"reserved":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"pending":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"amUsed":{"memory":2432,"vCores":1,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":5632,"minimumAllocation":2432,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":2432},{"attributes":{},"maximumAllocation":4,"minimumAllocation":1,"name":"vcores","resourceType":"COUNTABLE","units":"","value":1}]}},"amLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}},"userAmLimit":{"memory":0,"vCores":0,"resourceInformations":{"resourceInformation":[{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"memory-mb","resourceType":"COUNTABLE","units":"Mi","value":0},{"attributes":{},"maximumAllocation":0,"minimumAllocation":0,"name":"vcores","resourceType":"COUNTABLE","units":"","value":0}]}}}]},"timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:55:52.515+0000] {runner.py:362} INFO - Spark job transition looking_up -> monitoring for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170725): YARN reports application_1790248871652_170725 as ACCEPTED
+[2026-12-11T12:55:52.522+0000] {runner.py:310} INFO - Waiting: JobState(host='10.0.3.226', tag='gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec', phase=<Phase.MONITORING: 'monitoring'>, attempt_number=3, app_id='application_1790248871652_170725', lookup_deadline=None, exec_deadline=None, submission_confirmed=True, failure=None, cleanup_allowed=True); next poll at: None
+[2026-12-11T12:55:52.523+0000] {crypto.py:82} WARNING - empty cryptography key - values will not be stored encrypted.
+[2026-12-11T12:55:52.533+0000] {taskinstance.py:288} INFO - Pausing task as DEFERRED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T11:50:00+00:00, execution_date=20261211T115000, start_date=20261211T125126
+[2026-12-11T12:55:52.533+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:55:52.533+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:55:52.534+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:55:52.535+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:55:52.536+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:55:52.536+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125552Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+da23aea320ab9e72a7377edf142a8437edc71759b18f959376acc6d1229a3220
+[2026-12-11T12:55:52.536+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125552Z
+20261211/us-east-1/logs/aws4_request
+16e52d95cfa288f48006c631b572cb45fc2c37feb3a5b2e80d9fe43cbe92cf2f
+[2026-12-11T12:55:52.536+0000] {auth.py:435} DEBUG - Signature:
+818b94f08f4249f6fe3963600143ff53d9848dab10023329b2953261be10c502
+[2026-12-11T12:55:52.536+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:55:52.634+0000] {temporal.py:70} INFO - trigger starting
+[2026-12-11T12:55:52.634+0000] {temporal.py:74} INFO - 32 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:55:53.459+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'e006e8d4-9e43-465d-81a0-024502975108', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:55:53 GMT'}
+[2026-12-11T12:55:53.460+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914705977836229265666527548617524994"}'
+[2026-12-11T12:55:53.460+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:55:54.306+0000] {local_task_job_runner.py:260} INFO - Task exited with return code 100 (task deferral)
+[2026-12-11T12:55:54.306+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:55:54.320+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:55:54.321+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:55:54.322+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:55:54.322+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125554Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+c1f47ff3abbc2b7f07744b6c31562f903ea84efe4078fb280d197bcade3f1b91
+[2026-12-11T12:55:54.322+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125554Z
+20261211/us-east-1/logs/aws4_request
+84349e19f3f7f91ae14b43e2fd5337721e3a3758fe33f395f84e63806c47d816
+[2026-12-11T12:55:54.322+0000] {auth.py:435} DEBUG - Signature:
+a67dfd5fbcd92cd60d044de55a131d35f6a90663134824da26bf48d2a34cd249
+[2026-12-11T12:55:54.323+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:55:55.027+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd6b7ed24-8fcc-4af4-af6f-e9b95beece5a', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:55:54 GMT'}
+[2026-12-11T12:55:55.027+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679603838322245243385259315895078312354491285066744530"}'
+[2026-12-11T12:55:55.028+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:56:02.635+0000] {temporal.py:74} INFO - 22 seconds remaining; sleeping 10 seconds
+[2026-12-11T12:56:12.636+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:13.637+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:14.638+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:15.639+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:16.640+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:17.641+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:18.641+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:19.642+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:20.642+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:21.644+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:22.644+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:23.646+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:24.647+0000] {temporal.py:79} INFO - sleeping 1 second...
+[2026-12-11T12:56:25.648+0000] {temporal.py:85} INFO - yielding event with payload DateTime(2026, 12, 11, 12, 56, 25, 522667, tzinfo=Timezone('UTC'))
+[2026-12-11T12:56:25.649+0000] {triggerer_job_runner.py:631} INFO - Trigger games_opensearch/scheduled__2026-12-11T11:50:00+00:00/emr_GameRegionCounts__tg.run_spark_job/-1/1 (ID 45) fired: TriggerEvent<DateTime(2026, 12, 11, 12, 56, 25, 522667, tzinfo=Timezone('UTC'))>
+[2026-12-11T12:56:28.414+0000] {__init__.py:54} DEBUG - Loading core task runner: StandardTaskRunner
+[2026-12-11T12:56:28.429+0000] {base_task_runner.py:73} DEBUG - Planning to run as the  user
+[2026-12-11T12:56:28.431+0000] {local_task_job_runner.py:123} INFO - ::group::Pre task execution logs
+[2026-12-11T12:56:28.438+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:56:28.438+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance State' PASSED: True, Task state queued was valid.
+[2026-12-11T12:56:28.442+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:56:28.442+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Instance Not Running' PASSED: True, Task is not in running state.
+[2026-12-11T12:56:28.442+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=non-requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:56:28.442+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Task Concurrency' PASSED: True, Task concurrency is not set.
+[2026-12-11T12:56:28.445+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Pool Slots Available' PASSED: True, There are enough open slots in default_pool to execute the task
+[2026-12-11T12:56:28.446+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Previous Dagrun State' PASSED: True, The task did not have depends_on_past set.
+[2026-12-11T12:56:28.446+0000] {taskinstance.py:2625} DEBUG - <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]> dependency 'Not In Retry Period' PASSED: True, The task instance was not marked for retrying.
+[2026-12-11T12:56:28.446+0000] {taskinstance.py:2613} INFO - Dependencies all met for dep_context=requeueable deps ti=<TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [queued]>
+[2026-12-11T12:56:28.447+0000] {taskinstance.py:2864} INFO - Resuming after deferral
+[2026-12-11T12:56:28.454+0000] {taskinstance.py:2889} INFO - Executing <Task(_YarnClusterSparkOperator): emr_GameRegionCounts__tg.run_spark_job> on 2026-12-11 11:50:00+00:00
+[2026-12-11T12:56:28.460+0000] {standard_task_runner.py:72} INFO - Started process 2324 to run task
+[2026-12-11T12:56:28.462+0000] {standard_task_runner.py:104} INFO - Running: ['***', 'tasks', 'run', 'games_opensearch', 'emr_GameRegionCounts__tg.run_spark_job', 'scheduled__2026-12-11T11:50:00+00:00', '--job-id', '1257', '--raw', '--subdir', 'DAGS_FOLDER/batch/games/games_opensearch.py', '--cfg-path', '/tmp/tmpkjgmpiw_']
+[2026-12-11T12:56:28.463+0000] {standard_task_runner.py:105} INFO - Job 1257: Subtask emr_GameRegionCounts__tg.run_spark_job
+[2026-12-11T12:56:28.463+0000] {cli_action_loggers.py:79} DEBUG - Calling callbacks: [<function default_action_log at 0x71d43d611e40>]
+[2026-12-11T12:56:28.499+0000] {task_command.py:467} INFO - Running <TaskInstance: games_opensearch.emr_GameRegionCounts__tg.run_spark_job scheduled__2026-12-11T11:50:00+00:00 [running]> on host 32d000e3ec4f
+[2026-12-11T12:56:28.541+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields.write with retries. Try 1 of 3
+[2026-12-11T12:56:28.554+0000] {retries.py:95} DEBUG - Running RenderedTaskInstanceFields._do_delete_old_records with retries. Try 1 of 3
+[2026-12-11T12:56:28.556+0000] {__init__.py:115} DEBUG - Preparing lineage inlets and outlets
+[2026-12-11T12:56:28.557+0000] {__init__.py:154} DEBUG - inlets: [], outlets: []
+[2026-12-11T12:56:28.557+0000] {taskinstance.py:731} INFO - ::endgroup::
+[2026-12-11T12:56:28.564+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:56:28.840+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170725","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170725/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993752047,"launchTime":1796993752056,"finishedTime":1796993765365,"elapsedTime":13318,"amContainerLogs":"http://ip-10-0-3-40.ec2.internal:8042/node/containerlogs/container_1790248871652_170725_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-40.ec2.internal:8042","amRPCAddress":"ip-10-0-3-40.ec2.internal:40943","masterNodeId":"ip-10-0-3-40.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":71705,"vcoreSeconds":19,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"71705"},"entry":{"key":"vcores","value":"19"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:56:28.848+0000] {runner.py:362} INFO - Spark job transition monitoring -> failed for tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec (applications: application_1790248871652_170725): Spark attempts exhausted. YARN application application_1790248871652_170725: FINISHED/FAILED
+[2026-12-11T12:56:28.857+0000] {taskinstance.py:3311} ERROR - Task failed with exception
+Traceback (most recent call last):
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 767, in _execute_task
+    result = _execute_callable(context=context, **execute_callable_kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 733, in _execute_callable
+    return ExecutionCallableRunner(
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/utils/operator_helpers.py", line 252, in run
+    return self.func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/baseoperator.py", line 1804, in resume_execution
+    return execute_callable(context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/dags/extentions/spark/runner.py", line 392, in resume_polling
+    return self._advance(context)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/dags/extentions/spark/runner.py", line 297, in _advance
+    raise AirflowFailException(transition.reason)
+airflow.exceptions.AirflowFailException: Spark attempts exhausted. YARN application application_1790248871652_170725: FINISHED/FAILED
+[2026-12-11T12:56:28.864+0000] {taskinstance.py:1225} INFO - Immediate failure requested. Marking task as FAILED. dag_id=games_opensearch, task_id=emr_GameRegionCounts__tg.run_spark_job, run_id=scheduled__2026-12-11T11:50:00+00:00, execution_date=20261211T115000, start_date=20261211T125126, end_date=20261211T125628
+[2026-12-11T12:56:28.864+0000] {taskinstance.py:1563} INFO - Executing callback at index 0: _cancel_failed_task
+[2026-12-11T12:56:28.868+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:56:29.145+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170725","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170725/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993752047,"launchTime":1796993752056,"finishedTime":1796993765365,"elapsedTime":13318,"amContainerLogs":"http://ip-10-0-3-40.ec2.internal:8042/node/containerlogs/container_1790248871652_170725_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-40.ec2.internal:8042","amRPCAddress":"ip-10-0-3-40.ec2.internal:40943","masterNodeId":"ip-10-0-3-40.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":71705,"vcoreSeconds":19,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"71705"},"entry":{"key":"vcores","value":"19"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:56:31.145+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:56:31.434+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170725","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170725/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993752047,"launchTime":1796993752056,"finishedTime":1796993765365,"elapsedTime":13318,"amContainerLogs":"http://ip-10-0-3-40.ec2.internal:8042/node/containerlogs/container_1790248871652_170725_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-40.ec2.internal:8042","amRPCAddress":"ip-10-0-3-40.ec2.internal:40943","masterNodeId":"ip-10-0-3-40.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":71705,"vcoreSeconds":19,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"71705"},"entry":{"key":"vcores","value":"19"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:56:33.435+0000] {yarn.py:27} INFO - YARN request GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:56:33.487+0000] {retries.py:95} DEBUG - Running Job._fetch_from_db with retries. Try 1 of 3
+[2026-12-11T12:56:33.494+0000] {retries.py:95} DEBUG - Running Job._update_heartbeat with retries. Try 1 of 3
+[2026-12-11T12:56:33.504+0000] {job.py:234} DEBUG - [heartbeat]
+[2026-12-11T12:56:33.720+0000] {yarn.py:39} DEBUG - YARN response GET http://10.0.3.226:8088/ws/v1/cluster/apps?applicationTags=gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec HTTP 200 body={"apps":{"app":[{"id":"application_1790248871652_170723","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170723/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993497369,"launchTime":1796993497377,"finishedTime":1796993509771,"elapsedTime":12402,"amContainerLogs":"http://ip-10-0-3-225.ec2.internal:8042/node/containerlogs/container_1790248871652_170723_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-225.ec2.internal:8042","amRPCAddress":"ip-10-0-3-225.ec2.internal:42189","masterNodeId":"ip-10-0-3-225.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":68847,"vcoreSeconds":18,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"68847"},"entry":{"key":"vcores","value":"18"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170724","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170724/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993624991,"launchTime":1796993641075,"finishedTime":1796993655265,"elapsedTime":30274,"amContainerLogs":"http://ip-10-0-3-209.ec2.internal:8042/node/containerlogs/container_1790248871652_170724_01_000002/hadoop","amHostHttpAddress":"ip-10-0-3-209.ec2.internal:8042","amRPCAddress":"ip-10-0-3-209.ec2.internal:45761","masterNodeId":"ip-10-0-3-209.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":35709,"vcoreSeconds":14,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"35709"},"entry":{"key":"vcores","value":"14"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}},{"id":"application_1790248871652_170725","user":"hadoop","name":"GameRegionCounts","queue":"root.default","state":"FINISHED","finalStatus":"FAILED","progress":100.0,"trackingUI":"History","trackingUrl":"http://ip-10-0-3-226.ec2.internal:20888/proxy/application_1790248871652_170725/","diagnostics":"User class threw exception: java.lang.RuntimeException: E2E test: marker exists at s3://gameram-personal/v.fedulov/MLDE-667.spark-job-wait.marker; kaboom!\n\tat scala.sys.package$.error(package.scala:30)\n\tat com.gameram.batch.games.GameRegionCounts$.waitForE2eMarker(GameRegionCounts.scala:43)\n\tat com.gameram.batch.games.GameRegionCounts$.main(GameRegionCounts.scala:67)\n\tat com.gameram.batch.games.GameRegionCounts.main(GameRegionCounts.scala)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:569)\n\tat org.apache.spark.deploy.yarn.ApplicationMaster$$anon$2.run(ApplicationMaster.scala:777)\n","clusterId":1790248871652,"applicationType":"SPARK","applicationTags":"gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec","priority":0,"startedTime":1796993752047,"launchTime":1796993752056,"finishedTime":1796993765365,"elapsedTime":13318,"amContainerLogs":"http://ip-10-0-3-40.ec2.internal:8042/node/containerlogs/container_1790248871652_170725_01_000001/hadoop","amHostHttpAddress":"ip-10-0-3-40.ec2.internal:8042","amRPCAddress":"ip-10-0-3-40.ec2.internal:40943","masterNodeId":"ip-10-0-3-40.ec2.internal:8041","allocatedMB":-1,"allocatedVCores":-1,"reservedMB":-1,"reservedVCores":-1,"runningContainers":-1,"memorySeconds":71705,"vcoreSeconds":19,"queueUsagePercentage":0.0,"clusterUsagePercentage":0.0,"resourceSecondsMap":{"entry":{"key":"memory-mb","value":"71705"},"entry":{"key":"vcores","value":"19"}},"preemptedResourceMB":0,"preemptedResourceVCores":0,"numNonAMContainerPreempted":0,"numAMContainerPreempted":0,"preemptedMemorySeconds":0,"preemptedVcoreSeconds":0,"preemptedResourceSecondsMap":{},"logAggregationStatus":"SUCCEEDED","unmanagedApplication":false,"amNodeLabelExpression":"","timeouts":{"timeout":[{"type":"LIFETIME","expiryTime":"UNLIMITED","remainingTimeInSeconds":-1}]}}]}}
+[2026-12-11T12:56:33.720+0000] {runner.py:524} INFO - No active YARN application visible for execution tag gameregioncounts-2612111150-075fed3c53ac4733bd800e67bf291eec
+[2026-12-11T12:56:33.729+0000] {taskinstance.py:340} INFO - ::group::Post task execution logs
+[2026-12-11T12:56:33.729+0000] {cli_action_loggers.py:98} DEBUG - Calling callbacks: []
+[2026-12-11T12:56:33.729+0000] {standard_task_runner.py:124} ERROR - Failed to execute job 1257 for task emr_GameRegionCounts__tg.run_spark_job (Spark attempts exhausted. YARN application application_1790248871652_170725: FINISHED/FAILED; 2324)
+Traceback (most recent call last):
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/task/task_runner/standard_task_runner.py", line 117, in _start_by_fork
+    ret = args.func(args, dag=self.dag)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/cli/cli_config.py", line 49, in command
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/utils/cli.py", line 116, in wrapper
+    return f(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/cli/commands/task_command.py", line 483, in task_run
+    task_return_code = _run_task_by_selected_method(args, _dag, ti)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/cli/commands/task_command.py", line 256, in _run_task_by_selected_method
+    return _run_raw_task(args, ti)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/cli/commands/task_command.py", line 341, in _run_raw_task
+    return ti._run_raw_task(
+           ^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/utils/session.py", line 97, in wrapper
+    return func(*args, session=session, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 3005, in _run_raw_task
+    return _run_raw_task(
+           ^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 273, in _run_raw_task
+    TaskInstance._execute_task_with_callbacks(
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 3159, in _execute_task_with_callbacks
+    result = self._execute_task(context, task_orig)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 3183, in _execute_task
+    return _execute_task(self, context, task_orig)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 767, in _execute_task
+    result = _execute_callable(context=context, **execute_callable_kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/taskinstance.py", line 733, in _execute_callable
+    return ExecutionCallableRunner(
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/utils/operator_helpers.py", line 252, in run
+    return self.func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/.local/lib/python3.11/site-packages/airflow/models/baseoperator.py", line 1804, in resume_execution
+    return execute_callable(context)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/dags/extentions/spark/runner.py", line 392, in resume_polling
+    return self._advance(context)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/airflow/dags/extentions/spark/runner.py", line 297, in _advance
+    raise AirflowFailException(transition.reason)
+airflow.exceptions.AirflowFailException: Spark attempts exhausted. YARN application application_1790248871652_170725: FINISHED/FAILED
+[2026-12-11T12:56:33.732+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:56:33.733+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:56:33.734+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:56:33.734+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125633Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+2d4899c9beb590b1c132b6d5e1191f46537bb644c48695c5a9df69d5816f9511
+[2026-12-11T12:56:33.734+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125633Z
+20261211/us-east-1/logs/aws4_request
+9f2c499d4742d83ccc81a692f83b7b5d62dc01769bacec5fb08d367e792d6039
+[2026-12-11T12:56:33.734+0000] {auth.py:435} DEBUG - Signature:
+a3f54121f284a11173a9cd2fcd752390896e4378961f4c8cdab7774690f40c7c
+[2026-12-11T12:56:33.734+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:56:34.669+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'd84f023b-9927-4912-b311-31cab0189814', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:56:34 GMT'}
+[2026-12-11T12:56:34.669+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49680837194839611257388963365629534901989035428303339778"}'
+[2026-12-11T12:56:34.670+0000] {retryhandler.py:211} DEBUG - No retry needed.
+[2026-12-11T12:56:35.601+0000] {local_task_job_runner.py:266} INFO - Task exited with return code 1
+[2026-12-11T12:56:35.601+0000] {local_task_job_runner.py:245} INFO - ::endgroup::
+[2026-12-11T12:56:35.615+0000] {regions.py:501} DEBUG - Calling endpoint provider with parameters: {'Region': 'us-east-1', 'UseDualStack': False, 'UseFIPS': False}
+[2026-12-11T12:56:35.616+0000] {regions.py:516} DEBUG - Endpoint provider result: https://logs.us-east-1.amazonaws.com
+[2026-12-11T12:56:35.617+0000] {auth.py:430} DEBUG - Calculating signature using v4 auth.
+[2026-12-11T12:56:35.617+0000] {auth.py:431} DEBUG - CanonicalRequest:
+POST
+/
+
+content-type:application/x-amz-json-1.1
+host:logs.us-east-1.amazonaws.com
+x-amz-date:20261211T125635Z
+x-amz-target:Logs_20140328.PutLogEvents
+
+content-type;host;x-amz-date;x-amz-target
+e30ba2816c1ec472a9cee14a352aecbe673e04ac6fc0135d8dbe186cf548bb78
+[2026-12-11T12:56:35.617+0000] {auth.py:433} DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20261211T125635Z
+20261211/us-east-1/logs/aws4_request
+a9de5f398c1d66fc8f9b8ab397ba656ca19a7969924dc70633f7cc4cfa581981
+[2026-12-11T12:56:35.617+0000] {auth.py:435} DEBUG - Signature:
+be6953c6f4dc369d1833ae0da66a1ff0609181cfa1440aecae0d8f0d19967901
+[2026-12-11T12:56:35.618+0000] {httpsession.py:97} DEBUG - Certificate path: /usr/local/***/.local/lib/python3.11/site-packages/certifi/cacert.pem
+[2026-12-11T12:56:36.277+0000] {parsers.py:241} DEBUG - Response headers: {'x-amzn-RequestId': 'b9919f47-dd81-42b5-9213-4edd430979a0', 'Content-Type': 'application/x-amz-json-1.1', 'Content-Length': '80', 'Date': 'Fri, 11 Dec 2026 12:56:36 GMT'}
+[2026-12-11T12:56:36.278+0000] {parsers.py:242} DEBUG - Response body:
+b'{"nextSequenceToken":"49679837519869814609914706006164987996696135954444846850"}'
+[2026-12-11T12:56:36.279+0000] {retryhandler.py:211} DEBUG - No retry needed.
+'''
+
+
+A:
+
+• The logs show three Spark failures followed by an immediate Airflow task failure. I’ll check the test criteria and record the result.
+
+• **Test #5 passed the Spark attempt-exhaustion check.** The marker triggered the expected failure in all three YARN applications (`…170723`, `…170724`, and `…170725`). All three ran under the same execution tag in Airflow try 1.
+
+At 12:56:28 UTC, the runner reported `Spark attempts exhausted`. Airflow immediately marked the task `FAILED` without using its remaining retry. The failure callback found no active YARN application under the tag.
+
+The supplied log covers the Spark task. Downstream blocking remains unverified. [E2E-09 test notes](/workspace/data/.local/MLDE-667-af-spark.md:430)
+
+
+Q:
+
+› OK, explain 'Downstream blocking remains unverified'
+
+
+A:
+
+• The log proves that `GameRegionCounts` reached `FAILED` after three Spark attempts. “Downstream blocking” means that tasks requiring `GameRegionCounts` to succeed, such as the S3 wait and OpenSearch update in the normal DAG, did not run after that failure.
+
+Test #5 used the debug DAG wiring, which bypassed those tasks. The retry-limit behavior is verified. Confirming downstream blocking in a live run would require the normal DAG wiring and the downstream task states for that run.
+
+
+Q:
+
+› OK, got it, thanks. No need to mention this downstream, it is not in current scope.
+
+
+A:
+
+• I’ll trim the Test #5 notes to the Spark attempt-exhaustion result.
+
+• Updated the Test #5 acceptance criteria and results to focus on Spark attempt exhaustion. [Test #5 notes](/workspace/data/.local/MLDE-667-af-spark.md:430)
+
+
+Q:
+
+› OK, my time for this task is up, so lets wrap it up.
+
+
+A:
+
+• Wrapping up MLDE-667 with four Spark runner scenarios verified on the `GameRegionCounts` pilot:
+
+- **#1** Normal submission and successful completion.
+- **#3** Successful replacement after a terminal Spark failure.
+- **#4** Execution timeout, confirmed YARN cancellation, and successful replacement.
+- **#5** Exactly three failed Spark attempts under one tag, followed by immediate Airflow failure without an Airflow retry.
+
+The pilot’s temporary debug setup is still in place. The run IDs, application IDs, and timestamps are recorded in the [MLDE-667 working notes](/workspace/data/.local/MLDE-667-af-spark.md:404).
+
+
+Q:
+
+› You should check 'temporary debug setup is still in place', situation changed
+
+
+A:
+
+• I’ll check the current branch and working tree for the debug JAR override, the S3 marker hook, and the normal DAG wiring.
+
+• The temporary debug setup has been removed from the current branch. My wrap-up statement was out of date.
+
+I verified that commit `500393e3` restored the shared ETL JAR path, the S3 sensor and OpenSearch task wiring, and the Parquet write. The current `GameRegionCounts` source also contains no S3 test-marker hook. The working tree is clean. This check covered the repository checkout.
+
+
+Q:
+
+› Great! Now, we were using markdown file for saving notes, design decisions, work proress, etc. For this file we set some rules. Remind me those rules, please
+
+
+A:
+
+• I’ll check the notes file and any nearby guidance for the rules we recorded.
+
+• We used `.local/MLDE-667-af-spark.md` as the internal working log for design decisions, important findings, implementation progress, and test results.
+
+- Give every new information block a **short, unique ID** in its Markdown heading, for example `## E2E-09 — Run 5 verified Spark attempt exhaustion`.
+- Use a **topic prefix and a number**. The prefix identifies the topic, such as `REQ` for requirements, `OPT` for design decisions, `IMP` for implementation, or `E2E` for end-to-end testing. The number distinguishes entries within that topic.
+- **Keep the ID stable** when editing, renaming, or moving a block.
+- **Refer to earlier entries by ID**, for example “See `OPT-06`.”
+
+`LOG-01` records the rules, and `LOG-02` lists the prefixes. [MLDE-667 working log](/workspace/data/.local/MLDE-667-af-spark.md:5)
+
+
+Q:
+
+› OK, I noticed that I use this approach for each feature (as a git branch). And the name of the file is the name of the branch, yes?
+
+
+A:
+
+• Yes, one working log per feature branch. The filename follows the branch name with `feature/` removed and `.md` added.
+
+- Branch `feature/MLDE-667-af-spark`
+- Notes file [`.local/MLDE-667-af-spark.md`](/workspace/data/.local/MLDE-667-af-spark.md)
+
+That matches MLDE-667. The log’s written rules cover stable section IDs, while the filename convention is implicit.
+
+
+Q:
+
+› Well, lets create a skill for such 'logging the work progress', shall we? Lets name it 'work-notes', if you don't mind
+
+
+A:
+
+• I’ll use the skill-creator skill to build `work-notes` around the branch-based filename and stable entry IDs.
+
+• Created and validated [work-notes](/home/dev/.codex/skills/work-notes/SKILL.md) as a personal Codex skill so you can reuse it across repositories. Invoke it with `$work-notes`.
+
+It maps `feature/<name>` to `.local/<name>.md` by default, records decisions, progress, test results, and handoffs, and gives each entry a stable ID for future references.
+
+
+Q:
+
+› Thanks, good work.
+
+
+A:
+
+• You’re welcome.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation as a local Markdown file.
+
+## 2026-12-11 dwh schema drift
+
+Q:
+
+› Hi, check please, if 'schema drift detected', how we fix it? I think there should be instruction how to do this
+
+
+A:
+
+• I’ll look for the repository’s schema-drift recovery instructions and check which commands they recommend.
+
+• Yes—the instructions are in [README.md: Updating CDC Pipelines](/workspace/gameram-dwh/gameram_dbt/README.md:750) and [history_tables.md: Schema drift replay](/workspace/gameram-dwh/gameram_dbt/docs/history_tables.md:557).
+
+For a **compatible added column**, the workflow is:
+
+1. Create a branch from `main` with at least one new commit—an empty commit is sufficient.
+2. Push it and open an MR with label **`cdc`**.
+3. CI refreshes `table_schemas.json` and generates updated CDC configurations. Review the generated diff.
+4. Merge and deploy the updated contracts and models.
+5. In Airflow, clear the affected table’s **raw-history and SCD2 tasks**, from the **first drift hour through the latest completed hour**, and replay chronologically: raw history first, then SCD2.
+
+No history truncation is needed for compatible additive changes.
+
+Two details matter:
+
+- Adding the `cdc` label to an existing MR requires a **new MR pipeline**; retrying an old pipeline won’t reevaluate the rules.
+- Renames, dropped columns, incompatible type changes, and new columns with non-null defaults require separate migration analysis. The replay procedure alone may not suffice.
+
+
+Q:
+
+› If I give you schema diff, can you tell me is changes compatible or not?
+
+
+A:
+
+• Yes. Send the schema diff, including old/new types, nullability, defaults, and any primary-key changes.
+
+I’ll classify each change as compatible with the replay procedure, requiring an explicit migration, or needing more information—and explain why.
+
+
+Q:
+
+› '''Table: public.coin_transaction
+Diff:
+json
+{
+  "added_columns": [
+    {
+      "adjustment_id": {
+        "is_nullable": true,
+        "ordinal_position": 16,
+        "pg_type": "int8"
+      }
+    }
+  ]
+}'''
+
+
+A:
+
+• This is a **compatible additive change**: `adjustment_id` is a new nullable PostgreSQL `int8` column, normally mapped to ClickHouse `Nullable(Int64)`. No existing columns or keys changed.
+
+Use the standard **`cdc` MR → deploy → chronological raw-history and SCD2 replay** from the first drift hour. No history truncation is needed.
+
+This assumes the column has no non-null default or historical backfill; neither is shown in this diff.
+
+
+Q:
+
+› Another one: '''Table: public.coin_top_up
+Diff:json
+{
+  "added_columns": [
+    {
+      "ip": {
+        "is_nullable": true,
+        "ordinal_position": 22,
+        "pg_type": "inet"
+      }
+    },
+    {
+      "price_usd": {
+        "is_nullable": true,
+        "ordinal_position": 21,
+        "pg_type": "numeric"
+      }
+    },
+    {
+      "refund_milli_percent": {
+        "is_nullable": true,
+        "ordinal_position": 20,
+        "pg_type": "int4"
+      }
+    },
+    {
+      "refund_reason": {
+        "is_nullable": true,
+        "ordinal_position": 19,
+        "pg_type": "store_refund_reason"
+      }
+    }
+  ]
+}
+'''
+
+
+A:
+
+• I’ll check the CDC type mappings for `inet`, `numeric`, and `store_refund_reason` before confirming compatibility.
+
+• This is **additive, but `price_usd` needs one more check**.
+
+| Column | ClickHouse mapping | Assessment |
+|---|---|---|
+| `ip` | `Nullable(String)` | Supported |
+| `refund_milli_percent` | `Nullable(Int32)` | Supported |
+| `refund_reason` | `Nullable(String)` | `store_refund_reason` is already supported |
+| `price_usd` | `Nullable(Decimal(P,S))` | Requires explicit precision and scale |
+
+The [configurator](/workspace/gameram-dwh/gameram_dbt/tools/src/cdc/pipelines/configurator/types.py:267) rejects unconstrained `numeric` columns. The diff doesn’t show whether this is `numeric(P,S)` or plain `numeric`.
+
+If `price_usd` has supported precision/scale, use the standard CDC update and replay procedure. If it’s unconstrained `numeric`, the mapping must be resolved first.
+
+As before, this assumes no non-null defaults or historical backfills.
+
+
+Q:
+
+› Another one: '''Table: public.coin_purchase
+Diff:json
+{
+  "added_columns": [
+    {
+      "ip": {
+        "is_nullable": true,
+        "ordinal_position": 35,
+        "pg_type": "inet"
+      }
+    },
+    {
+      "order_attempt_count": {
+        "is_nullable": false,
+        "ordinal_position": 36,
+        "pg_type": "int4"
+      }
+    },
+    {
+      "order_next_attempt_at": {
+        "is_nullable": true,
+        "ordinal_position": 37,
+        "pg_type": "timestamp"
+      }
+    }
+  ]
+}
+'''
+
+
+A:
+
+• This is **additive, but needs migration analysis** because `order_attempt_count` is non-nullable.
+
+| Column | ClickHouse mapping | Assessment |
+|---|---|---|
+| `ip` | `Nullable(String)` | Supported |
+| `order_attempt_count` | `Int32` | Check its default and how existing rows were populated |
+| `order_next_attempt_at` | `Nullable(DateTime64(6))` | Supported |
+
+For `order_attempt_count`, older CDC records won’t contain the field. The pipeline substitutes ClickHouse’s default, **`0`**, for missing non-nullable values.
+
+If PostgreSQL initialized existing rows to `0`, that is consistent for this field. If it used another value, replay alone may leave incorrect values for unchanged accounts.
+
+Please provide the column’s **default and any backfill statement** before treating this as safe for the standard replay procedure.
+
+
+Q:
+
+› Let me give you DDL for this tables. '''-- public.coin_transaction definition
+
+-- Drop table
+
+-- DROP TABLE public.coin_transaction;
+
+CREATE TABLE public.coin_transaction (
+	id bigserial NOT NULL,
+	account_id int8 NOT NULL,
+	"type" public."coin_transaction_type" NOT NULL,
+	amount int8 NOT NULL,
+	trans_uuid uuid NULL,
+	app_name text NULL,
+	purchase_id int8 NULL,
+	admin_account_id int8 NULL,
+	"comment" text NULL,
+	created_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	updated_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	rewarded_at timestamp NULL,
+	ad_date date NULL,
+	ad_attempt_id text NULL,
+	top_up_id int8 NULL,
+	adjustment_id int8 NULL,
+	CONSTRAINT ck_coin_transaction_ad_attempt_id CHECK (((ad_attempt_id IS NULL) OR (type = 'APPLOVIN_REWARD'::coin_transaction_type))),
+	CONSTRAINT ck_coin_transaction_ad_date CHECK (((type = 'APPLOVIN_REWARD'::coin_transaction_type) = (ad_date IS NOT NULL))),
+	CONSTRAINT ck_coin_transaction_adjustment CHECK (((type = 'ADMIN_ADJUSTMENT'::coin_transaction_type) = (adjustment_id IS NOT NULL))),
+	CONSTRAINT ck_coin_transaction_admin CHECK (((type = 'ADMIN_ADJUSTMENT'::coin_transaction_type) = (admin_account_id IS NOT NULL))),
+	CONSTRAINT ck_coin_transaction_amount_sign CHECK ((((type = ANY (ARRAY['WELCOME_BONUS'::coin_transaction_type, 'ADJOE_REWARD'::coin_transaction_type, 'APPLOVIN_REWARD'::coin_transaction_type, 'PURCHASE_CANCEL'::coin_transaction_type, 'TOP_UP'::coin_transaction_type])) AND (amount > 0)) OR ((type = ANY (ARRAY['PURCHASE'::coin_transaction_type, 'TOP_UP_REFUND'::coin_transaction_type])) AND (amount < 0)) OR ((type = 'ADMIN_ADJUSTMENT'::coin_transaction_type) AND (amount <> 0)))),
+	CONSTRAINT ck_coin_transaction_app_name CHECK (((app_name IS NULL) OR (type = 'ADJOE_REWARD'::coin_transaction_type))),
+	CONSTRAINT ck_coin_transaction_purchase CHECK (((type = ANY (ARRAY['PURCHASE'::coin_transaction_type, 'PURCHASE_CANCEL'::coin_transaction_type])) = (purchase_id IS NOT NULL))),
+	CONSTRAINT ck_coin_transaction_rewarded_at CHECK (((rewarded_at IS NULL) OR (type = 'ADJOE_REWARD'::coin_transaction_type))),
+	CONSTRAINT ck_coin_transaction_top_up CHECK (((type = ANY (ARRAY['TOP_UP'::coin_transaction_type, 'TOP_UP_REFUND'::coin_transaction_type])) = (top_up_id IS NOT NULL))),
+	CONSTRAINT ck_coin_transaction_trans_uuid CHECK (
+CASE
+    WHEN (type = 'APPLOVIN_REWARD'::coin_transaction_type) THEN ((trans_uuid IS NOT NULL) OR (ad_attempt_id IS NOT NULL))
+    ELSE ((type = 'ADJOE_REWARD'::coin_transaction_type) = (trans_uuid IS NOT NULL))
+END),
+	CONSTRAINT pk_coin_transaction PRIMARY KEY (id),
+	CONSTRAINT uk_coin_transaction_adjustment UNIQUE (adjustment_id),
+	CONSTRAINT uk_coin_transaction_purchase_type UNIQUE (purchase_id, type),
+	CONSTRAINT uk_coin_transaction_top_up_type UNIQUE (top_up_id, type),
+	CONSTRAINT uk_coin_transaction_trans_uuid UNIQUE (trans_uuid),
+	CONSTRAINT fk_coin_transaction_adjustment FOREIGN KEY (adjustment_id) REFERENCES public.coin_adjustment(id),
+	CONSTRAINT fk_coin_transaction_purchase FOREIGN KEY (purchase_id) REFERENCES public.coin_purchase(id),
+	CONSTRAINT fk_coin_transaction_top_up FOREIGN KEY (top_up_id) REFERENCES public.coin_top_up(id)
+);
+CREATE INDEX idx_coin_transaction_account ON public.coin_transaction USING btree (account_id, id);
+CREATE INDEX idx_coin_transaction_ad_date ON public.coin_transaction USING btree (account_id, ad_date) WHERE (type = 'APPLOVIN_REWARD'::coin_transaction_type);
+CREATE INDEX idx_coin_transaction_adjoe_created_at ON public.coin_transaction USING btree (created_at) WHERE (type = 'ADJOE_REWARD'::coin_transaction_type);
+CREATE INDEX idx_coin_transaction_type_created_at ON public.coin_transaction USING btree (type, created_at, id);
+CREATE UNIQUE INDEX ux_coin_transaction_ad_attempt ON public.coin_transaction USING btree (account_id, ad_attempt_id) WHERE ((type = 'APPLOVIN_REWARD'::coin_transaction_type) AND (ad_attempt_id IS NOT NULL));
+CREATE UNIQUE INDEX ux_coin_transaction_welcome_bonus ON public.coin_transaction USING btree (account_id) WHERE (type = 'WELCOME_BONUS'::coin_transaction_type);
+
+-- Table Triggers
+
+create trigger trg_coin_transaction_updated_at before
+update
+    on
+    public.coin_transaction for each row execute function set_updated_at();'''
+
+
+A:
+
+• This confirms that **`coin_transaction.adjustment_id` is compatible with the standard additive-change procedure**:
+
+- Nullable `int8`, with no default → `Nullable(Int64)`.
+- Primary key remains `id`.
+- Its foreign key, unique constraint, and check constraint don’t require a different ClickHouse column mapping.
+
+The current DDL doesn’t show whether existing rows were backfilled during migration. If they were, verify that those updates reached CDC.
+
+The open questions for `coin_top_up.price_usd` and `coin_purchase.order_attempt_count` still need those tables’ DDL.
+
+
+Q:
+
+› Next ddl: '''
+-- public.coin_top_up definition
+
+-- Drop table
+
+-- DROP TABLE public.coin_top_up;
+
+CREATE TABLE public.coin_top_up (
+	id bigserial NOT NULL,
+	account_id int8 NOT NULL,
+	platform public."coin_top_up_platform" NOT NULL,
+	store_transaction_id text NOT NULL,
+	store_order_id text NULL,
+	product_id text NOT NULL,
+	coins int8 NOT NULL,
+	price numeric(12, 2) NULL,
+	currency varchar(3) NULL,
+	country_code varchar(2) NULL,
+	is_test bool NOT NULL,
+	status public."coin_top_up_status" DEFAULT 'CREDITED'::coin_top_up_status NOT NULL,
+	purchased_at timestamp NOT NULL,
+	store_consumed_at timestamp NULL,
+	refunded_at timestamp NULL,
+	created_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	updated_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	refund_reason public."store_refund_reason" NULL,
+	refund_milli_percent int4 NULL,
+	price_usd numeric(12, 2) NULL,
+	ip inet NULL,
+	CONSTRAINT ck_coin_top_up_coins CHECK ((coins > 0)),
+	CONSTRAINT ck_coin_top_up_consumed CHECK (((store_consumed_at IS NULL) OR (platform = 'GOOGLE'::coin_top_up_platform))),
+	CONSTRAINT ck_coin_top_up_price CHECK ((((price IS NULL) = (currency IS NULL)) AND ((price IS NULL) OR (price >= (0)::numeric)))),
+	CONSTRAINT ck_coin_top_up_price_usd CHECK (((price_usd IS NULL) OR (price IS NOT NULL))),
+	CONSTRAINT ck_coin_top_up_refund_milli_percent CHECK (((refund_milli_percent IS NULL) OR ((status = 'REFUNDED'::coin_top_up_status) AND ((refund_milli_percent >= 1) AND (refund_milli_percent <= 100000))))),
+	CONSTRAINT ck_coin_top_up_refund_reason CHECK (((refund_reason IS NULL) OR (status = 'REFUNDED'::coin_top_up_status))),
+	CONSTRAINT ck_coin_top_up_refunded_at CHECK (((status = 'REFUNDED'::coin_top_up_status) = (refunded_at IS NOT NULL))),
+	CONSTRAINT pk_coin_top_up PRIMARY KEY (id),
+	CONSTRAINT uk_coin_top_up_store_transaction UNIQUE (platform, store_transaction_id)
+);
+CREATE INDEX idx_coin_top_up_account ON public.coin_top_up USING btree (account_id, id);
+CREATE INDEX idx_coin_top_up_purchased_at ON public.coin_top_up USING btree (purchased_at, id);
+CREATE INDEX idx_coin_top_up_refunded_at ON public.coin_top_up USING btree (refunded_at, id) WHERE (refunded_at IS NOT NULL);
+CREATE INDEX idx_coin_top_up_unconsumed ON public.coin_top_up USING btree (created_at) WHERE ((platform = 'GOOGLE'::coin_top_up_platform) AND (status = 'CREDITED'::coin_top_up_status) AND (store_consumed_at IS NULL));
+CREATE INDEX idx_coin_top_up_updated_at ON public.coin_top_up USING btree (updated_at);
+CREATE UNIQUE INDEX ux_coin_top_up_store_order ON public.coin_top_up USING btree (platform, store_order_id) WHERE (store_order_id IS NOT NULL);
+
+-- Table Triggers
+
+create trigger trg_coin_top_up_updated_at before
+update
+    on
+    public.coin_top_up for each row execute function set_updated_at();
+'''
+
+
+A:
+
+• This resolves the `price_usd` question: **all four additions are compatible with the standard additive-change procedure**.
+
+| Column | ClickHouse mapping |
+|---|---|
+| `ip` | `Nullable(String)` |
+| `price_usd` | `Nullable(Decimal(12,2))` |
+| `refund_milli_percent` | `Nullable(Int32)` |
+| `refund_reason` | `Nullable(String)` |
+
+All are nullable with no defaults, and the primary key remains `id`.
+
+Proceed with the **`cdc` MR → deploy → chronological raw-history and SCD2 replay** from the first drift hour. If the migration also backfilled existing rows, verify those updates reached CDC.
+
+
+Q:
+
+› Next ddl '''
+-- public.coin_purchase definition
+
+-- Drop table
+
+-- DROP TABLE public.coin_purchase;
+
+CREATE TABLE public.coin_purchase (
+	id bigserial NOT NULL,
+	account_id int8 NOT NULL,
+	request_id uuid NOT NULL,
+	item_type public."coin_item_type" NOT NULL,
+	tier public."coin_tier" NOT NULL,
+	country_code varchar(2) NOT NULL,
+	price_coins int8 NOT NULL,
+	brand public."gift_card_brand" NULL,
+	provider public."gift_card_provider" NULL,
+	provider_brand_id text NULL,
+	provider_product_id text NULL,
+	face_value numeric(12, 2) NULL,
+	face_currency varchar(3) NULL,
+	delivery_type public."gift_card_delivery_type" NULL,
+	price_usd numeric(12, 2) NULL,
+	redeem_instructions text NULL,
+	plus_days int2 NULL,
+	status public."coin_purchase_status" DEFAULT 'PENDING'::coin_purchase_status NOT NULL,
+	provider_order_id text NULL,
+	redeem_data bytea NULL,
+	provider_cost numeric(12, 2) NULL,
+	provider_cost_currency varchar(3) NULL,
+	failure_reason text NULL,
+	created_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	updated_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	finished_at timestamp NULL,
+	description text NULL,
+	plus_subscription_id int8 NULL,
+	failure_code text NULL,
+	provider_cost_base numeric(12, 2) NULL,
+	provider_cost_fee numeric(12, 2) NULL,
+	plus_activated_at timestamp NULL,
+	plus_expires_at timestamp NULL,
+	plus_holder_account_id int8 NULL,
+	ip inet NULL,
+	order_attempt_count int4 DEFAULT 0 NOT NULL,
+	order_next_attempt_at timestamp NULL,
+	CONSTRAINT ck_coin_purchase_failure_code CHECK (((failure_code IS NULL) OR (status = 'FAILED'::coin_purchase_status))),
+	CONSTRAINT ck_coin_purchase_failure_reason CHECK (((status = 'FAILED'::coin_purchase_status) = (failure_reason IS NOT NULL))),
+	CONSTRAINT ck_coin_purchase_finished_at CHECK (((status = 'PENDING'::coin_purchase_status) = (finished_at IS NULL))),
+	CONSTRAINT ck_coin_purchase_item_fields CHECK ((((item_type = 'GIFT_CARD'::coin_item_type) AND (brand IS NOT NULL) AND (provider IS NOT NULL) AND (provider_brand_id IS NOT NULL) AND (face_value IS NOT NULL) AND (face_value > (0)::numeric) AND (face_currency IS NOT NULL) AND (delivery_type IS NOT NULL) AND (price_usd IS NOT NULL) AND (price_usd > (0)::numeric) AND (plus_days IS NULL)) OR ((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) AND (plus_days IS NOT NULL) AND (plus_days > 0) AND (brand IS NULL) AND (provider IS NULL) AND (provider_brand_id IS NULL) AND (provider_product_id IS NULL) AND (face_value IS NULL) AND (face_currency IS NULL) AND (delivery_type IS NULL) AND (price_usd IS NULL) AND (redeem_instructions IS NULL) AND (provider_order_id IS NULL) AND (redeem_data IS NULL)))),
+	CONSTRAINT ck_coin_purchase_order_attempt_count CHECK ((order_attempt_count >= 0)),
+	CONSTRAINT ck_coin_purchase_plus_activated CHECK (((plus_activated_at IS NULL) OR ((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) AND (status = 'COMPLETED'::coin_purchase_status)))),
+	CONSTRAINT ck_coin_purchase_plus_expires_at CHECK (((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) = (plus_expires_at IS NOT NULL))),
+	CONSTRAINT ck_coin_purchase_plus_holder CHECK (((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) = (plus_holder_account_id IS NOT NULL))),
+	CONSTRAINT ck_coin_purchase_plus_subscription CHECK (((plus_subscription_id IS NULL) OR ((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) AND (plus_activated_at IS NOT NULL)))),
+	CONSTRAINT ck_coin_purchase_price CHECK ((price_coins > 0)),
+	CONSTRAINT ck_coin_purchase_provider_cost CHECK (((provider_cost IS NULL) = (provider_cost_currency IS NULL))),
+	CONSTRAINT ck_coin_purchase_provider_cost_parts CHECK ((((provider_cost_base IS NULL) = (provider_cost_fee IS NULL)) AND ((provider_cost_base IS NULL) OR (provider_cost IS NOT NULL)))),
+	CONSTRAINT ck_coin_purchase_redeem_data CHECK (((redeem_data IS NULL) OR (status = 'COMPLETED'::coin_purchase_status))),
+	CONSTRAINT pk_coin_purchase PRIMARY KEY (id),
+	CONSTRAINT uk_coin_purchase_account_request UNIQUE (account_id, request_id),
+	CONSTRAINT uk_coin_purchase_provider_order UNIQUE (provider, provider_order_id),
+	CONSTRAINT fk_coin_purchase_plus_subscription FOREIGN KEY (plus_subscription_id) REFERENCES public.plus_subscriptions(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_coin_purchase_account ON public.coin_purchase USING btree (account_id, id);
+CREATE INDEX idx_coin_purchase_gift_card_updated_at ON public.coin_purchase USING btree (updated_at) WHERE (item_type = 'GIFT_CARD'::coin_item_type);
+CREATE INDEX idx_coin_purchase_pending ON public.coin_purchase USING btree (created_at) WHERE (status = 'PENDING'::coin_purchase_status);
+CREATE INDEX idx_coin_purchase_plus_expires_pending ON public.coin_purchase USING btree (plus_expires_at) WHERE ((plus_expires_at IS NOT NULL) AND (plus_activated_at IS NULL));
+CREATE INDEX idx_coin_purchase_plus_holder ON public.coin_purchase USING btree (plus_holder_account_id, id) WHERE (plus_holder_account_id IS NOT NULL);
+CREATE INDEX idx_coin_purchase_plus_subscription ON public.coin_purchase USING btree (plus_subscription_id) WHERE (plus_subscription_id IS NOT NULL);
+CREATE UNIQUE INDEX ux_coin_purchase_request_id ON public.coin_purchase USING btree (request_id);
+
+-- Table Triggers
+
+create trigger trg_coin_purchase_updated_at before
+update
+    on
+    public.coin_purchase for each row execute function set_updated_at();
+'''
+
+
+A:
+
+• This resolves the remaining concern: **`order_attempt_count DEFAULT 0 NOT NULL` matches the pipeline’s fallback of `0`** for older CDC records missing the field.
+
+| Added column | ClickHouse mapping | Assessment |
+|---|---|---|
+| `ip` | `Nullable(String)` | Compatible |
+| `order_attempt_count` | `Int32` | Compatible with the zero default |
+| `order_next_attempt_at` | `Nullable(DateTime64(6))` | Compatible |
+
+The primary key remains `id`. Use the standard **`cdc` MR → deploy → chronological raw-history and SCD2 replay** from the first drift hour.
+
+If the migration populated existing purchases with nonzero attempt counts, verify those updates reached CDC; the current DDL alone doesn’t establish that.
+
+
+Q:
+
+› So, I don't have to add or fix column type mappings to CH?
+
+
+A:
+
+• Correct—**no type-mapping code changes are needed** for these three diffs. The configurator already supports all the types, including `store_refund_reason`, `inet`, and `numeric(12,2)`.
+
+You still need the **`cdc` MR pipeline** to refresh schema metadata and regenerate CDC configurations, followed by deployment and replay.
+
+
+Q:
+
+› Wonderful! I need to create a branch, add any commit, create an MR from this branch and give it label 'cdc', right?
+
+
+A:
+
+• Yes:
+
+1. Create a branch from `main`.
+2. Add a commit—an empty one is fine:
+   ```bash
+   git commit --allow-empty -m "ci: refresh CDC schemas for coin tables"
+   ```
+3. Push the branch.
+4. Create an MR targeting `main` and add label **`cdc`**.
+5. Ensure a **new MR pipeline** runs after the label is set. If needed, push another empty commit.
+
+CI will refresh the schemas and generated configurations. Review that diff before merging; after deployment, replay the affected raw-history and SCD2 hours.
+
+
+Q:
+
+› Strange, MR pipeline can't find changes in schema. Check 'gameram_dbt/configs/cdc/gameram_prod/airflow/table_schemas.json' please
+
+
+A:
+
+• I’ll check the schema snapshot for these three tables and compare it with the columns you provided.
+
+• The pipeline finding no changes makes sense: **all the reported columns are already present** in [table_schemas.json](/workspace/gameram-dwh/gameram_dbt/configs/cdc/gameram_prod/airflow/table_schemas.json) and the three generated CDC configs.
+
+They were added by commit **`894bdca` — “Add new columns to CDC tables for P2E feature”**, already included in `main` and your current branch.
+
+The remaining check is **deployment**: whether Airflow has the updated contract and ClickHouse has the updated models. If those are deployed, replay the affected raw-history and SCD2 hours. Another schema-generation MR isn’t needed for these columns.
+
+
+Q:
+
+› Yes, I found MR in gitlab and Airflow tasks are green. My teammate fixed schema drift already, just didn't notify me.
+
+
+A:
+
+• That explains it—the schema changes were already handled, so your MR correctly found no new diff. No further schema-generation work is needed.
+
+
+Q:
+
+› Wonderful! Export today’s session, please
+
+
+A:
+
+• I’ll use the `export-session-dialog` skill to export today’s conversation.
