@@ -1160,3 +1160,1157 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation locally and verify the exported file.
+
+## 2026-12-15 airflow schedule
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the branch and task notes for the latest checkpoint.
+
+• Hi! We're working on **MLDE-183 — Airflow schedule optimization**.
+
+Our goal is to balance workload distribution, reduce peak concurrency, and improve resource utilization.
+
+### What we completed yesterday
+
+- Identified 35 active DAGs and documented their schedules and dependencies.
+- Established four scheduling categories.
+- Eliminated mutual dependencies between `entities` and `common_metrics`. Tested and committed as `b7b3bc1b`.
+
+| Category | DAGs |
+|---|---:|
+| Bronze | 7 |
+| Silver | 5 |
+| Gold | 17 |
+| Infrastructure | 6 |
+
+### Requirements established
+
+- Preserve hourly processing and partition semantics.
+- Avoid overlapping instances of the same task across hours.
+- Respect upstream dependencies.
+- Avoid heavy daily computations during peak user activity.
+
+### Where we stopped
+
+Our latest requirement, **REQ-09**, concerns user activity windows.
+
+| Period (UTC) | Activity |
+|---|---|
+| 22:00–05:00 | Peak |
+| 05:00–10:00 | Low |
+| 10:00–22:00 | Unspecified |
+
+We discovered that **12 of 15 daily data processing DAGs currently start during peak hours**.
+
+### What's next
+
+We haven't changed any schedules yet. We still need to establish actual task durations, computational load, and remaining scheduling constraints before designing the optimized schedule.
+
+All progress is recorded in [task notes](.local/MLDE-183-airflow-schedule.md). The working tree is clean.
+
+Ready to continue!
+
+
+Q:
+
+› OK, lets start with infrastructure category, 'infra' for short. Give me the list of dags in that category, please
+
+
+A:
+
+• I’ll check the inventory for the infra DAGs and their UTC schedules.
+
+• We have **6 active infra DAGs**.
+
+| # | DAG | Schedule (UTC) | Frequency |
+|---|---|---|---|
+| 1 | `postgres_dump_retention` | 04:30 | Daily |
+| 2 | `clickhouse_backup` | 05:40 | Daily |
+| 3 | `streaming_emr_restart` | 07:00 | Daily |
+| 4 | `emr_clusters_terminate` | 18:00, 22:00 | Twice daily |
+| 5 | `ml_training_ec2` | 20:00 | Daily |
+| 6 | `superset_backup` | 22:00 | Every Monday |
+
+All six have no explicit upstream DAG dependencies.
+
+
+Q:
+
+› OK, one-by-one. Dag 'postgres_dump_retention' has 1 task, and '''Max Run Duration	00:03:02
+Mean Run Duration	00:01:43
+Min Run Duration	00:01:12'''. We should add dag description to dag's docstring and do a little refactoring for its schedule.
+
+
+A:
+
+• I’ll inspect `postgres_dump_retention` and nearby scheduling patterns, then record the run durations and check how a schedule change would affect retention dates.
+
+
+Q:
+
+› First, check if there are downstream dags?
+
+
+A:
+
+• I’ll check for DAGs that wait on retention itself and for jobs that read the S3 partitions it deletes. The schedule is still unchanged.
+
+• **No downstream DAGs found** for `postgres_dump_retention`.
+
+I checked DAG references, external task sensors, and S3 dependencies across the repository.
+
+- **Upstream DAGs:** None.
+- **Downstream DAGs:** None.
+- **Shared resources:** Historical PostgreSQL dumps in S3.
+
+The only consideration is historical backfills that might require partitions targeted for deletion.
+
+From an inter-DAG dependency perspective, we can freely adjust its schedule.
+
+Recorded in **VAL-03**. The schedule remains unchanged.
+
+
+Q:
+
+› To refactor its schedule we need to apply 'move hour and minutes to module variables' fix. You can see how it is done in dags where we have variables like '''DAG_START_HOUR = 7
+DAG_START_MINUTES = 20'''
+
+
+A:
+
+• I’ll follow the existing `DAG_START_HOUR` and `DAG_START_MINUTES` pattern and verify that the DAG still runs daily at 04:30 UTC.
+
+• Done in [postgres_dump_retention.py](airflow/dags/batch/imports/postgres_dump/postgres_dump_retention.py).
+
+```python
+DAG_START_HOUR = 4
+DAG_START_MINUTES = 30
+```
+
+```python
+schedule=f"{DAG_START_MINUTES} {DAG_START_HOUR} * * *",
+```
+
+- Added the DAG docstring describing retention behavior.
+- Preserved the existing 04:30 UTC schedule.
+- Verified scheduling and cleanup behavior locally.
+- Recorded the changes under **IMP-02**.
+
+Ready for the next step.
+
+
+Q:
+
+› OK, good. We will be using this refactoring for every dag, if it is not applied already. So we need to name it. How about 'prep' name?
+
+
+A:
+
+• I’ll record `prep` in the task notes so we can use it consistently as we go through the DAGs.
+
+• `prep` sounds good. Recorded under **OPT-04**.
+
+From now on, **apply `prep`** means:
+
+- Extract fixed schedule components into `DAG_START_HOUR` and `DAG_START_MINUTES`, where applicable.
+- Reference those variables in the schedule.
+- Preserve existing scheduling behavior.
+- Skip refactoring if already applied.
+
+We'll use `prep` consistently across all in-scope DAGs.
+
+
+Q:
+
+› And descriptive docstring also
+
+
+A:
+
+• I’ll add a descriptive DAG docstring to the `prep` checklist and keep existing docstrings that already explain the DAG’s purpose.
+
+• Updated **OPT-04**. The `prep` refactoring now includes:
+
+1. Add or improve the descriptive DAG docstring.
+2. Extract schedule components into module-level variables where applicable.
+3. Preserve existing scheduling behavior.
+4. Skip changes already applied.
+
+
+Q:
+
+› Great! Lets move it to 5:50
+
+
+A:
+
+• I’ll move `postgres_dump_retention` to 05:50 UTC, then check the first run after the change and which date it cleans up.
+
+• Moved `postgres_dump_retention` from **04:30 to 05:50 UTC**.
+
+- Schedule and retention behavior verified locally.
+- Task notes and inventory updated.
+- Changes remain uncommitted.
+
+One rollout consideration: Airflow may run cleanup twice on transition day. Already deleted objects will be absent during the second scan.
+
+
+Q:
+
+› OK, we should collect rollout considerations with intention to mention them in merge-request description.
+
+
+A:
+
+• I’ll add a dedicated rollout section to the task notes and collect the two considerations we’ve identified so far for the merge request.
+
+• Created **ROL-01 — Rollout considerations for the merge request** in the task notes.
+
+Already recorded:
+
+- `entities` and `common_metrics` — prevent overlapping experiment processing during deployment and verify the first run.
+- `postgres_dump_retention` — potential duplicate cleanup on transition day and historical backfill considerations.
+
+We'll maintain this section as we review each DAG and include applicable considerations in the final MR description.
+
+
+Q:
+
+› oops, I forgot one little fix for our 'prep' refactoring: we should add dag tag to mark our layer classification. For infrastructure it should be 'infra' tag.
+
+
+A:
+
+• I’ll add the layer tag to the `prep` checklist, apply `infra` to `postgres_dump_retention`, and check the two DAGs we already changed for their Silver and Gold tags.
+
+• Updated **OPT-04 — `prep`** to include classification tags.
+
+| Category | Tag |
+|---|---|
+| Infrastructure | `infra` |
+| Bronze | `bronze` |
+| Silver | `silver` |
+| Gold | `gold` |
+
+Applied to `postgres_dump_retention`, preserving existing tags:
+
+```python
+tags=["import", "postgres", "retention", "infra"],
+```
+
+Validation passed. We'll apply the corresponding tags to remaining DAGs as we review them.
+
+
+Q:
+
+› Great! And make a note that when we will be updating project documentation, we should add layers and tags description there.
+
+
+A:
+
+• I’ll add a reminder to the task notes for the next Airflow documentation update.
+
+• Recorded **DOC-01 — Document DAG layers and tags** for the next project documentation update, covering classification rules, dependency hierarchy, and all four tags.
+
+
+Q:
+
+› Good, changes approved and commited. Now 'clickhouse_backup' dag. It has 7 tasks and '''Max Run Duration	00:51:08
+Mean Run Duration	00:40:44
+Min Run Duration	00:32:54'''
+
+
+A:
+
+• I’ll record the seven tasks and run durations, check dependencies, and apply `prep` to `clickhouse_backup` while preserving its 05:40 UTC schedule.
+
+• ### `clickhouse_backup` — Infra
+
+| Parameter | Value |
+|---|---|
+| Schedule | 05:40 UTC, daily |
+| Tasks | 7 |
+| Min duration | 00:32:54 |
+| Mean duration | 00:40:44 |
+| Max duration | 00:51:08 |
+| Upstream DAGs | None |
+| Downstream DAGs | None |
+
+**Important scheduling consideration:** This DAG temporarily stops the ClickHouse EC2 instance to initiate an EBS snapshot. ClickHouse availability is restored before snapshot completion, so the actual downtime is shorter than the full DAG duration and needs separate measurement.
+
+The idle check waits up to two minutes before proceeding, even if queries are still running.
+
+**`prep` completed:**
+- Extracted schedule variables.
+- Added descriptive docstring and Airflow UI description.
+- Added `infra` tag.
+- Preserved the existing schedule and recovery instructions.
+
+All nine offline snapshot tests and DAG validation checks passed. Task notes updated.
+
+I'd suggest treating this DAG as a scheduling constraint for all ClickHouse-dependent workloads.
+
+
+Q:
+
+› Look at this event-log sample: '''2026-12-15, 06:31:08 UTC	clickhouse_ec2__delete_old_snapshots		1	success	airflow
+2026-12-15, 06:30:48 UTC	clickhouse_ec2__await_snapshot		1	success	airflow
+2026-12-15, 05:41:29 UTC	clickhouse_ec2__ensure_available		1	success	airflow
+2026-12-15, 05:41:16 UTC	clickhouse_ec2__snapshot_and_recover		1	success	airflow
+2026-12-15, 05:40:14 UTC	wait_for_clickhouse_queries.wait_until_idle		1	success	airflow
+2026-12-15, 05:40:09 UTC	clickhouse_ec2__get_volume_id		1	success	airflow
+'''
+
+
+A:
+
+• I’ll calculate the gaps between task completions and record what this sample tells us about ClickHouse availability.
+
+• Interesting! This sample corresponds to the **maximum observed DAG duration of 51m08s**.
+
+| Event | UTC | Elapsed since schedule |
+|---|---|---:|
+| Scheduled start | 05:40:00 | 00:00 |
+| Volume identified | 05:40:09 | 00:09 |
+| ClickHouse idle | 05:40:14 | 00:14 |
+| Snapshot initiated and service recovered | 05:41:16 | 01:16 |
+| Availability confirmed | 05:41:29 | 01:29 |
+| Snapshot completed | 06:30:48 | 50:48 |
+| Cleanup completed | 06:31:08 | 51:08 |
+
+**The critical operation fits within 62 seconds** between the idle check and successful recovery in this sample. Actual query downtime may be shorter.
+
+The remaining 49m39s after availability confirmation involves background snapshot completion and cleanup.
+
+### Scheduling implication
+
+We could provisionally reserve a **five-minute ClickHouse maintenance window, 05:40–05:45 UTC**, accounting for the two-minute idle check and recovery overhead.
+
+We don't need to reserve the entire 51-minute DAG duration as ClickHouse downtime. However, we should verify the proposed five-minute window against additional runs.
+
+Recorded under **VAL-04**.
+
+
+Q:
+
+› I think start at 5:55 should be safe enough for this dag
+
+
+A:
+
+• I’ll check the proposed 05:55 UTC start against the 06:00 hourly jobs and update the backup schedule and runbook. The key question is how much recovery time we’ve observed before those jobs need ClickHouse.
+
+• The cutover check found a risk. If the 05:40 backup has already run, Airflow can schedule another backup for 05:55 that same day, even after 05:55 has passed. I’ll add a rollout procedure to avoid a second ClickHouse interruption.
+
+• Moved `clickhouse_backup` to **05:55 UTC** and updated the recovery runbook.
+
+Based on your sample:
+
+| Event | Estimated time (UTC) |
+|---|---|
+| Backup starts | 05:55:00 |
+| ClickHouse recovered | 05:56:16 |
+| Availability confirmed | 05:56:29 |
+| Remaining buffer before hourly jobs | 3m31s |
+
+This looks reasonable, although the buffer needs confirmation across additional runs.
+
+**Rollout consideration:** Local simulation confirmed that changing the schedule can trigger a second backup on deployment day, causing another ClickHouse interruption. Added prevention instructions to **ROL-01**.
+
+All nine offline tests and DAG validation checks passed. Changes remain uncommitted.
+
+
+Q:
+
+› Actually, lets move it to 7:55
+
+
+A:
+
+• I’ll move `clickhouse_backup` to 07:55 UTC, update the runbook and rollout notes, and check the transition from the deployed 05:40 schedule.
+
+• Moved `clickhouse_backup` to **07:55 UTC daily**.
+
+- Updated the DAG, runbook, inventory, and rollout considerations.
+- Estimated recovery buffer before 08:00 remains 3m31s, based on your sample.
+- All nine tests and scheduling checks passed.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› OK, great! Approved and commited. Next dag 'streaming_emr_restart', 12 tasks and '''Max Run Duration	00:14:09
+Mean Run Duration	00:11:53
+Min Run Duration	00:07:40'''
+
+
+A:
+
+• I’ll record the durations, trace what depends on `streaming_emr_restart`, and apply `prep` while keeping the 07:00 UTC start.
+
+• ### `streaming_emr_restart` — Infra
+
+| Parameter | Value |
+|---|---|
+| Schedule | 07:00 UTC, daily |
+| Tasks | 12 |
+| Min duration | 00:07:40 |
+| Mean duration | 00:11:53 |
+| Max duration | 00:14:09 |
+| Upstream DAGs | None |
+| Downstream DAGs | None explicitly |
+
+### Scheduling considerations
+
+The DAG stops six Spark streaming applications, backs up their HDFS checkpoints to S3, restarts the applications, and verifies their availability.
+
+The manual `restore_streaming_backup` DAG consumes these backups.
+
+Unlike `clickhouse_backup`, streaming applications remain stopped throughout checkpoint copying. Actual interruption duration is unknown.
+
+### `prep` completed
+
+- Schedule variables already present.
+- Added descriptive docstring and Airflow UI documentation.
+- Added `infra` tag.
+- Preserved the 07:00 UTC schedule.
+
+All local validation checks passed. Task notes updated.
+
+The current schedule already falls within our low-activity window.
+
+
+Q:
+
+› Good, lets move it to 9:45
+
+
+A:
+
+• I’ll move `streaming_emr_restart` to 09:45 UTC and check whether the transition could trigger an extra restart or reuse a checkpoint path.
+
+• Moved `streaming_emr_restart` to **09:45 UTC daily**.
+
+| Expected completion | UTC |
+|---|---|
+| Minimum | 09:52:40 |
+| Mean | 09:56:53 |
+| Maximum observed | 09:59:09 |
+
+All three fit within the low-activity window, assuming an on-time start.
+
+**Rollout consideration:** Confirmed that deployment can trigger a duplicate restart and reuse the same checkpoint backup path. Added prevention instructions to **ROL-01**.
+
+All local checks passed. Changes remain uncommitted.
+
+
+Q:
+
+› Good. Next dag 'emr_clusters_terminate', 2 tasks, and '''
+Max Run Duration	00:06:05
+Mean Run Duration	00:01:50
+Min Run Duration	00:00:22
+'''
+
+
+A:
+
+• I’ll record the durations, check which clusters the DAG can terminate and what depends on it, then apply `prep` while preserving both daily runs.
+
+• ### `emr_clusters_terminate` — Infra
+
+| Parameter | Value |
+|---|---|
+| Schedule | 18:00 and 22:00 UTC, daily |
+| Tasks | 2 |
+| Min duration | 00:00:22 |
+| Mean duration | 00:01:50 |
+| Max duration | 00:06:05 |
+| Upstream DAGs | None |
+| Downstream DAGs | None |
+
+### Scheduling considerations
+
+The DAG terminates all `RUNNING` and `WAITING` EMR clusters except the configured batch and streaming clusters.
+
+Changing its schedule could interrupt workloads on other clusters. I recommend preserving both existing start times unless their operational requirements have changed.
+
+### `prep` completed
+
+Used plural `DAG_START_HOURS` to accommodate multiple daily runs:
+
+```python
+DAG_START_HOURS = "18,22"
+DAG_START_MINUTES = 0
+```
+
+Added the descriptive docstring and `infra` tag.
+
+All offline checks passed, including schedule, cluster selection, and exclusion logic. Task notes updated. No live AWS operations performed.
+
+
+Q:
+
+› The schedule for this dag is defined by the working hours for people in the company, so we can't change it significantly. But I think that 17:55 and 21:55 could be a good option.
+
+
+A:
+
+• I’ll move both triggers five minutes earlier in the working tree, record the working-hours constraint, and check how Airflow handles the transition. The earlier cutoff matters because the DAG can terminate clusters with jobs still running.
+
+• Updated `emr_clusters_terminate` to **17:55 and 21:55 UTC**.
+
+| Previous | New | Mean completion | Max observed duration applied |
+|---|---|---|---|
+| 18:00 | 17:55 | 17:56:50 | 18:01:05 |
+| 22:00 | 21:55 | 21:56:50 | 22:01:05 |
+
+Recorded the company working-hours constraint under **REQ-10** and the earlier termination cutoffs under **ROL-01**.
+
+All local scheduling checks passed, including transition from the previous schedule.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› Good, next dag 'ml_training_ec2', 1 task and '''
+Max Run Duration	00:03:28
+Mean Run Duration	00:01:48
+Min Run Duration	00:00:27
+'''
+
+
+A:
+
+• I’ll record the durations, check what the EC2 task stops and which workloads depend on it, then apply `prep` while preserving the 20:00 UTC schedule.
+
+• ### `ml_training_ec2` — Infra
+
+| Parameter | Value |
+|---|---|
+| Schedule | 20:00 UTC, daily |
+| Tasks | 1 |
+| Min duration | 00:00:27 |
+| Mean duration | 00:01:48 |
+| Max duration | 00:03:28 |
+| Upstream DAGs | None |
+| Downstream DAGs | None explicitly |
+
+### Scheduling considerations
+
+The DAG stops the configured EC2 instance without checking for active training jobs.
+
+The [ML documentation](ml/README.md#L207) identifies a potential conflict with `gyml_gnn_train`. Both `gyml_gnn_train` and `gyml_online_train` share the documented training host.
+
+The shutdown time is therefore an operational constraint for ML training workloads.
+
+### `prep` completed
+
+- Extracted schedule variables.
+- Added descriptive docstring and Airflow UI documentation.
+- Added `infra` tag.
+- Preserved the 20:00 UTC schedule.
+
+All local checks passed. Task notes updated. No live AWS operations performed.
+
+
+Q:
+
+› Lets move it to 20:55
+
+
+A:
+
+• I’ll move `ml_training_ec2` to 20:55 UTC and check whether Airflow could issue a second stop request on the day the schedule changes.
+
+• Moved `ml_training_ec2` to **20:55 UTC daily**.
+
+- Mean completion estimate — 20:56:48.
+- Maximum observed duration applied — 20:58:28.
+- Scheduling and serialization checks passed.
+
+**Rollout consideration:** Airflow may immediately trigger an overdue shutdown after deployment. Added prevention instructions to **ROL-01**.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› Great! next dag 'superset_backup'
+8 tasks, '''
+Max Run Duration	00:13:23
+Mean Run Duration	00:09:48
+Min Run Duration	00:06:41
+'''
+
+
+A:
+
+• I’ll record the durations, check how the backup affects Superset availability, and apply `prep` while preserving the Monday 22:00 UTC schedule.
+
+• The locked local environment has a compatibility issue. Airflow’s SSH provider imports `DSSKey`, which Paramiko 5.0.0 no longer exposes. I’ll rerun the DAG checks with cached Paramiko 3.5.0 for that process only and leave the project dependencies unchanged.
+
+• ### `superset_backup` — Infra
+
+| Parameter | Value |
+|---|---|
+| Schedule | Monday, 22:00 UTC |
+| Tasks | 8 |
+| Min duration | 00:06:41 |
+| Mean duration | 00:09:48 |
+| Max duration | 00:13:23 |
+| Upstream DAGs | None |
+| Downstream DAGs | None |
+
+### Scheduling considerations
+
+The DAG stops the Superset EC2 instance, initiates an EBS snapshot, restarts EC2, and starts the Superset containers.
+
+Snapshot completion and service recovery proceed in parallel. Actual Superset downtime remains unknown.
+
+The current schedule coincides with the beginning of peak user activity.
+
+### `prep` completed
+
+- Extracted schedule variables.
+- Added descriptive docstring.
+- Added `infra` tag.
+- Preserved the weekly schedule.
+
+Validation passed using Paramiko 3.5.0 because the locally locked 5.0.0 is incompatible with the SSH provider. Project dependencies remain unchanged.
+
+Task notes updated. This is the **last DAG in the infra category**.
+
+
+Q:
+
+› Well, superset is not production service but a tool for our analytics staff. So peak user activity is not affecting it. Lets move it to 21:45
+
+
+A:
+
+• I’ll move `superset_backup` to Monday at 21:45 UTC, record that its timing follows analytics staff usage, and check the weekly cutover.
+
+• Moved `superset_backup` to **Monday at 21:45 UTC**.
+
+- Mean completion estimate — 21:54:48.
+- Maximum observed duration applied — 21:58:23.
+- Recorded the exemption from production peak-hour constraints under **REQ-11**.
+- Updated rollout considerations and verified the weekly schedule using the Paramiko workaround.
+
+Changes remain uncommitted.
+
+### Infra category complete
+
+| DAG | Original UTC | New UTC |
+|---|---|---|
+| `postgres_dump_retention` | 04:30 | 05:50 |
+| `clickhouse_backup` | 05:40 | 07:55 |
+| `streaming_emr_restart` | 07:00 | 09:45 |
+| `emr_clusters_terminate` | 18:00, 22:00 | 17:55, 21:55 |
+| `ml_training_ec2` | 20:00 | 20:55 |
+| `superset_backup` | Mon 22:00 | Mon 21:45 |
+
+All six DAGs have received `prep`.
+
+
+Q:
+
+› Nicely done, approved and commited. Next we work on 'bronze' layer, right?
+
+
+A:
+
+• Yes! **Bronze** is next — 7 active DAGs.
+
+| # | DAG | Schedule (UTC) | Frequency |
+|---|---|---|---|
+| 1 | `compactions` | :15 | Hourly |
+| 2 | `events__hourly` | :00 | Hourly |
+| 3 | `postgres_history` | :00 | Hourly |
+| 4 | `clickhouse__kafka_staging` | 03:00 | Daily |
+| 5 | `entities__dbt_daily` | 03:00 | Daily |
+| 6 | `adjoe_reports__daily` | 06:00 | Daily |
+| 7 | `users_moderation_candidates` | Every 7 minutes | Continuous interval |
+
+Unlike infra DAGs, several Bronze DAGs have extensive downstream dependencies. We'll need to account for sensor execution dates, partition semantics, and downstream schedules when moving them.
+
+I'd suggest starting with **`compactions`**.
+
+
+Q:
+
+› Dag 'compactions', 185 tasks, '''
+Max Run Duration	00:11:49
+Mean Run Duration	00:09:21
+Min Run Duration	00:07:28
+'''
+
+
+A:
+
+• I’ll record the durations, trace downstream waits and partition timing, and apply `prep` while keeping `compactions` at 15 minutes past each hour.
+
+• The checked-in configuration has 37 topics, which matches 185 tasks at five per topic. I found seven active DAGs that target the `:15` run through sensors and one that waits for S3 markers. I’ll validate the graph with mocked S3 because importing this DAG normally writes configuration files to the bucket.
+
+• ### `compactions` — Bronze
+
+| Parameter | Value |
+|---|---|
+| Schedule | Hourly at `:15` UTC |
+| Tasks | 185 (37 topics × 5 tasks) |
+| Min duration | 00:07:28 |
+| Mean duration | 00:09:21 |
+| Max duration | 00:11:49 |
+| Max active tasks | 8 |
+| DAG timeout | 1 hour |
+| Upstream DAGs | None |
+
+### Downstream dependencies
+
+| DAG | Layer | Dependency mechanism |
+|---|---|---|
+| `compactions_daily_sensors` | Silver | 24 hourly task sensors |
+| `game_recommendations_datasets` | Silver | Matching logical date |
+| `cold_games_recommendation` | Gold | Matching logical date |
+| `content_makers` | Gold | 5-minute offset |
+| `feed_als_features` | Gold | 5-minute offset |
+| `gyml_gnn_user_index_update_v2` | Gold | S3 markers |
+| `moderation__daily` | Gold | Explicit minute 15 |
+| `top_content` | Gold | Matching logical date |
+
+### Scheduling considerations
+
+Changing the start minute requires reviewing **seven downstream task-sensor dependencies**. The eighth consumer relies on hourly S3 partitions.
+
+The Kafka sensor rounds its target timestamp to the full hour, and partition paths use hour-level precision. Moving the start minute within the hour should preserve these semantics, subject to cutover validation.
+
+### `prep` completed
+
+- Extracted `DAG_START_MINUTES = 15`.
+- Added descriptive docstring and `bronze` tag.
+- Preserved the current schedule.
+
+All 185 tasks were verified locally with mocked S3, including midnight partition handling. Task notes updated. Changes remain uncommitted.
+
+
+Q:
+
+› Make a note that this dag is a first candidate for internal optimization, particularly by replacing running one spark job for one topic by one spark job for the set of topics.
+
+
+A:
+
+• I’ll record `compactions` as the first candidate for internal optimization and note what we’d need to verify before grouping topics into one Spark job.
+
+• Recorded **OPT-05 — First candidate for internal optimization: `compactions`**.
+
+Proposed optimization: replace individual Spark jobs per topic with a single Spark job processing multiple topics.
+
+Future evaluation should cover runtime, resource utilization, failure isolation, retries, and downstream dependencies.
+
+
+Q:
+
+› OK, now when we extracted DAG_START_MINUTES, we can use it in downstream dags, replacing hardcoded values
+
+
+A:
+
+• I’ll move `DAG_START_MINUTES` into a shared module so downstream DAGs can use it without triggering the S3 reads and writes in `compaction.py`. Then I’ll check that each sensor still targets the same logical hour.
+
+
+Q:
+
+› stop
+
+
+A:
+
+• Stopped. I only inspected the downstream code. No files were changed in this step.
+
+
+Q:
+
+› We don't need to move DAG_START_MINUTES into a shared module, do we? We can just import it from compactions when needed, expressing dependency explicitly. Am I wrong?
+
+
+A:
+
+• You're right about expressing the dependency explicitly. We already follow this pattern elsewhere:
+
+```python
+from dwh.dimensions_hourly import DAG_START_MINUTES as DIM_HOURLY_DAG_START_MINUTES
+```
+
+However, `compaction.py` has two import-time side effects:
+
+- Reads `s3ToParquet.yaml` from S3.
+- Writes 37 individual topic configuration files to S3.
+
+Importing `DAG_START_MINUTES` directly would execute those operations whenever the module is first imported during downstream DAG parsing.
+
+```python
+from batch.imports.compaction import DAG_START_MINUTES as COMPACTION_DAG_START_MINUTES
+```
+
+This is valid Python, but introduces unnecessary S3 operations and a dependency on S3 availability during parsing.
+
+I'd prefer to address those side effects first. Then we could safely use your proposed direct-import convention without introducing a shared module.
+
+
+Q:
+
+› OK, got it. We should document these side-effects in optimization proposals. After that lets see how hard it will be to manage compactions' side-effects
+
+
+A:
+
+• I’ll add the S3 side effects to the optimization proposals, then trace how the configuration is deployed and consumed to estimate what it would take to make direct imports safe.
+
+• The Spark job reads each generated YAML file, so removing the writes outright would break it. I’ll test a smaller change in a temporary copy that keeps `from batch.imports.compaction import DAG_START_MINUTES` working and isolates DAG construction from ordinary imports.
+
+• Documented the issue under **OPT-06** and investigated it. There's an additional side effect worth addressing.
+
+### 1. Confirmed side effects
+
+I reproduced the behavior locally using Airflow 2.10.3 with mocked S3.
+
+Currently, `postgres_history` imports `KafkaSensorConfig` from `compaction.py`. Parsing `postgres_history.py` produces the following results:
+
+| Side effect | Result |
+|---|---:|
+| S3 GET requests | 1 |
+| S3 PUT requests | 37 |
+| DAGs registered | 2 |
+| Tasks constructed | 397 |
+
+**Airflow also registers `compactions` under `postgres_history.py`** because of automatic DAG registration.
+
+### 2. Proposed solution — OPT-07
+
+We can preserve your preferred direct-import convention with a relatively small refactoring.
+
+```text
+batch/imports/
+├── compaction.py       # Constants and configuration classes
+└── compaction_dag.py   # DAG construction and S3 operations
+```
+
+Downstream imports remain straightforward:
+
+```python
+from batch.imports.compaction import (
+    DAG_START_MINUTES as COMPACTION_DAG_START_MINUTES,
+)
+```
+
+I tested this approach in a temporary copy.
+
+| Parsing `postgres_history` | Before | After |
+|---|---:|---:|
+| S3 GET | 1 | 0 |
+| S3 PUT | 37 | 0 |
+| Registered DAGs | 2 | 1 |
+| Tasks constructed | 397 | 212 |
+
+The separate `compactions` DAG retained all 185 tasks and its existing schedule.
+
+### 3. Further optimization
+
+| Improvement | Estimated complexity |
+|---|---|
+| Isolate downstream imports | Low |
+| Move per-topic YAML generation into ETL deployment CI | Moderate |
+| Eliminate all parse-time S3 access | Moderate |
+| Process multiple topics in one Spark job | Higher |
+
+The Spark application currently reads individual topic YAML files directly from S3, so eliminating those writes requires coordinating configuration deployment.
+
+**My recommendation:** implement OPT-07 now and defer complete S3 optimization to a separate task.
+
+All findings are recorded under **OPT-06, VAL-09 and OPT-07**. No additional repository code changes were made during this investigation.
+
+
+Q:
+
+› OK, I agree, good plan. Docstring for 'compaction.py' and 'compaction_dag.py' should explain why we have this separation, and mention side-effects
+
+
+A:
+
+• I’ll implement OPT-07 and document the import boundary in both files. Then I’ll verify that `postgres_history` loads independently and that Airflow still discovers all 185 `compactions` tasks.
+
+• The split passed the synthetic import tests and the 37-topic check. I’ll now parse `postgres_history.py` in a fresh process to confirm that it registers only its own DAG and makes no S3 calls.
+
+• Implemented **OPT-07**.
+
+| Module | Responsibility | S3 side effects |
+|---|---|---|
+| `compaction.py` | Schedule constants and configuration classes | None |
+| `compaction_dag.py` | DAG construction and configuration distribution | 1 GET, 37 PUTs |
+
+Both module docstrings explain the separation and import-time side effects.
+
+Downstream DAGs can now safely use:
+
+```python
+from batch.imports.compaction import DAG_START_MINUTES as COMPACTION_DAG_START_MINUTES
+```
+
+### Validation
+
+- `postgres_history` registers only its own 212 tasks, with zero S3 calls.
+- `compactions` retains all 185 tasks and its existing schedule.
+- Two new regression tests passed.
+- Black, compilation, and whitespace checks passed.
+
+Rollout considerations and task notes updated. Full elimination of S3 side effects remains a separate optimization proposal.
+
+Changes are uncommitted.
+
+
+Q:
+
+› OK, commited. Lets use DAG_START_MINUTES in downstream
+
+
+A:
+
+• I’ll update the seven sensor-based consumers to derive their targets from `DAG_START_MINUTES`, keep their own schedules unchanged, and test with a different compaction minute to catch hidden assumptions.
+
+• The sensor changes are in place. The first six DAGs passed the current-schedule check. Airflow needed a metadata table to serialize `moderation__daily`, so I’ll initialize an isolated local database and rerun all seven with the current and alternate minutes.
+
+• Updated all **seven downstream sensor-based DAGs** to use `compaction.DAG_START_MINUTES`.
+
+Added a shared helper in `compaction.py`:
+
+```python
+def execution_delta(consumer_start_minutes: int) -> timedelta:
+    return timedelta(minutes=consumer_start_minutes - DAG_START_MINUTES)
+```
+
+Downstream usage:
+
+```python
+kafka_topics_execution_delta=compaction.execution_delta(DAG_START_MINUTES)
+```
+
+Consumer schedules remain independent and unchanged. The S3-only GYML consumer requires no modification.
+
+### Validation
+
+- Verified all 398 sensor targets with compaction start minutes of `0`, `15`, and `45`.
+- Verified hourly partition alignment and daily sensor calculations.
+- Three regression tests passed.
+- Black, compilation, and whitespace checks passed.
+
+DAG integration checks used the previously documented Paramiko workaround.
+
+We can now change the compaction start minute in one place. Historical runs will still require cutover consideration.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› It's OK, though I don't understand why we need extra function to compute simple time delta
+
+
+A:
+
+• We don't strictly need it. I introduced the helper because six downstream DAGs perform the same calculation, and Airflow's subtraction convention makes the sign important.
+
+However, the calculation is simple enough to express directly:
+
+```python
+from batch.imports.compaction import DAG_START_MINUTES as COMPACTION_DAG_START_MINUTES
+```
+
+```python
+kafka_topics_execution_delta=timedelta(
+    minutes=DAG_START_MINUTES - COMPACTION_DAG_START_MINUTES
+)
+```
+
+This also follows the existing convention used for `dimensions__hourly`.
+
+The trade-off is between centralizing a repeated calculation and keeping the dependency explicit at each call site. Both approaches are valid.
+
+
+Q:
+
+› IMHO direct computation is more expressive and easier to grasp. But you're right, both are valid. OK.
+
+
+A:
+
+• Understood. I'll favor direct computation for simple time deltas going forward, consistent with the existing codebase. We'll leave the current implementation as is.
+
+
+Q:
+
+› Lets move compaction to 0 minutes
+
+
+A:
+
+• I’ll move `compactions` to the top of each UTC hour and verify the downstream sensors, partition dates, and first run after the change.
+
+• Moved `compactions` to **`:00` every hour UTC**.
+
+All seven downstream sensor-based DAGs automatically inherit the new execution offsets. Their own schedules remain unchanged.
+
+### Validation
+
+- All 185 tasks verified.
+- All 398 downstream sensor targets verified.
+- Hourly partition alignment and schedule transition verified.
+- Three regression tests passed.
+
+### Rollout considerations
+
+Added to **ROL-01**:
+
+- Historical `:15` runs require special handling for downstream sensors spanning the transition.
+- Monitor Kafka replication lag and sensor timeouts after removing the 15-minute buffer.
+
+Actual execution durations may change due to earlier Kafka availability checks.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› I changed from 0 to 1, due to possible late files in source
+
+
+A:
+
+• I’ll verify your `:01` change, rerun the partition and sensor checks, and update the rollout notes to explain the one-minute buffer.
+
+• Confirmed your change to **`:01` every hour UTC**, committed as `73157561`.
+
+The one-minute buffer allows for late source files while preserving hourly partition semantics.
+
+Revalidated all 185 tasks, 398 downstream sensor targets, and schedule transition. All checks passed.
+
+Updated **INV-01**, **IMP-17**, and **ROL-01** with the revised schedule and rationale.
+
+Next Bronze DAG is `events__hourly`.
+
+
+Q:
+
+› For compactions dag we need to increase the number of concurrent tasks to 20, and decrease dag timeout to 30 min.
+
+
+A:
+
+• I’ll set `compactions` to 20 concurrent tasks and a 30-minute DAG timeout, then verify both settings and check how the shorter deadline interacts with task retries and sensor timeouts.
+
+• Updated `compactions`:
+
+| Parameter | Previous | New |
+|---|---:|---:|
+| `max_active_tasks` | 8 | **20** |
+| `dagrun_timeout` | 60 min | **30 min** |
+
+All 185 tasks and both settings verified. Three regression tests passed.
+
+**Rollout consideration:** The shorter DAG timeout may interrupt existing retries or the 60-minute EMR sensor. Recorded under **ROL-01**.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› EMR sensor should be adjusted also, no sense in letting it wait longer than dag
+
+
+A:
+
+• I’ll use one 30-minute timeout for the DAG and its EMR sensors, then verify all 37 topic groups and update the rollout notes.
+
+• Updated all 37 EMR sensors to use the same timeout constant as the DAG.
+
+```python
+DAG_RUN_TIMEOUT = timedelta(minutes=30)
+```
+
+| Parameter | Value |
+|---|---:|
+| DAG timeout | 30 min |
+| EMR sensor timeout | 30 min |
+| Kafka sensor timeout | 10 min (unchanged) |
+| Max active tasks | 20 |
+
+All checks passed. Task notes updated. Changes remain uncommitted.
+
+
+Q:
+
+› I fixed it, check please
+
+
+A:
+
+• I’ll review your latest edit against the previous version and verify the effective timeouts in the generated DAG.
+
+• Checked your change. Looks good.
+
+```python
+timeout=(DAG_RUN_TIMEOUT - timedelta(minutes=10)),
+```
+
+| Parameter | Effective value |
+|---|---:|
+| DAG timeout | 30 min |
+| Kafka sensor timeout | 10 min |
+| EMR sensor timeout | 20 min |
+| Max active tasks | 20 |
+
+The calculation accounts for the Kafka waiting budget. Scheduling delays, intermediate tasks and retries can still consume additional time, so the DAG deadline remains the ultimate limit.
+
+Verified all 37 topic groups and 185 tasks. All regression and formatting checks passed.
+
+No issues found. Task notes updated.
+
+
+Q:
+
+› OK, commited. We will continue tomorrow
+
+
+A:
+
+• Great session! We've completed:
+
+- **Infrastructure:** all six DAGs prepared and rescheduled.
+- **Bronze:** `compactions` prepared, optimized, rescheduled, and committed.
+- Downstream compaction dependencies refactored and verified.
+- Rollout considerations and optimization proposals documented.
+
+Tomorrow we'll continue with **`events__hourly`**, the next Bronze DAG.
+
+All progress is recorded in the [task notes](.local/MLDE-183-airflow-schedule.md).
+
+Have a good evening!
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s UTC transcript and verify its dates, message counts, and first and last entries.
