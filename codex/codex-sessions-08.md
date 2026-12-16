@@ -2314,3 +2314,2099 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s UTC transcript and verify its dates, message counts, and first and last entries.
+
+## 2026-12-16 airflow schedule
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the branch and task notes for the latest checkpoint.
+
+• Hi! We're working on **MLDE-183 — Airflow schedule optimization**.
+
+### Progress
+
+| Category | Completed | Total |
+|---|---:|---:|
+| Infra | 6 | 6 |
+| Bronze | 1 | 7 |
+| Silver | 0 | 5 |
+| Gold | 0 | 17 |
+| **Total** | **7** | **35** |
+
+### Where we stopped
+
+Yesterday we finished `compactions`, including its downstream sensor refactoring.
+
+| Parameter | Final value |
+|---|---|
+| Schedule | Hourly at `:01` UTC |
+| Tasks | 185 |
+| Max active tasks | 20 |
+| DAG timeout | 30 min |
+| EMR sensor timeout | 20 min |
+| Kafka sensor timeout | 10 min |
+
+All changes are committed. The working tree is clean.
+
+### Next DAG — `events__hourly`
+
+- **Layer:** Bronze
+- **Current schedule:** Hourly at `:00` UTC
+
+We'll continue our established procedure — collect runtime statistics, investigate dependencies, apply `prep`, and decide on scheduling and execution parameters.
+
+All requirements, decisions, optimization proposals, and rollout considerations are preserved in our [task notes](.local/MLDE-183-airflow-schedule.md).
+
+
+Q:
+
+› OK, got it. Wait a sec while I collect events__hourly stats
+
+
+A:
+
+• Sure, I’ll wait for the `events__hourly` stats.
+
+
+Q:
+
+› DAG events__hourly: 56 tasks, '''
+Max Run Duration	00:14:17
+Mean Run Duration	00:12:34
+Min Run Duration	00:09:31
+'''
+
+
+A:
+
+• I’ll record the durations, check the downstream sensor timing, and apply `prep` to `events__hourly` while keeping its current `:00` UTC schedule.
+
+• All 56 tasks and 24 downstream sensors passed the local checks. I also found a timing constraint. The dbt models filter on whole-hour partition timestamps, so moving the cron minute alone could select the next hour’s partition. I’ll record that before we consider a schedule change.
+
+• ### `events__hourly` — Bronze
+
+| Parameter | Value |
+|---|---|
+| Schedule | Hourly at `:00` UTC |
+| Tasks | 56 |
+| Min duration | 00:09:31 |
+| Mean duration | 00:12:34 |
+| Max duration | 00:14:17 |
+| Max active tasks | 12 |
+| Max active runs | 3 |
+| DAG timeout | 2 hours |
+| Kafka sensor timeout | 20 min |
+
+The DAG processes 27 event models, each with a Kafka sensor and a dbt task, plus two synchronization tasks.
+
+### Downstream dependencies
+
+| DAG | Layer | Sensors |
+|---|---|---:|
+| `entities` | Silver | 2 |
+| `common_metrics` | Gold | 14 |
+| `chats__daily` | Gold | 2 |
+| `marts__analytics` | Gold | 4 |
+| `moderation__daily` | Gold | 2 |
+
+All 24 sensors currently target hourly logical dates at minute zero.
+
+### Important scheduling considerations
+
+- **Partition alignment.** Changing the start minute alone could cause dbt to process the wrong hourly partition. We must explicitly preserve clock-hour boundaries if we reschedule.
+- **Concurrency.** Three active runs and a two-hour timeout permit overlapping hourly runs, which conflicts with our general non-overlap requirement.
+- **Shared sensor logic.** All downstream dependencies use `get_event_model_sensor`, making schedule alignment relatively straightforward to maintain.
+
+### `prep` completed
+
+- Extracted `DAG_START_MINUTES = 0`.
+- Added descriptive docstring and `bronze` tag.
+- Preserved existing execution parameters.
+
+All 56 tasks and 24 downstream sensors were verified locally, including midnight partition handling. No live service tests were performed.
+
+Task notes updated. Changes remain uncommitted.
+
+
+Q:
+
+› OK, tough case. We can't move the start time easily, dbt depends on it, so let it be '0'. Concurrency here tuned for the case of possible backfill when dbt models are changed or list of topics changed; it's OK. But we can tune it up a little. DAG timeout make no sence as 2 hours, 30 minutes should be OK. Kafka timeout should be 10 minutes. And max tasks should be at least 20.
+
+
+A:
+
+• I’ll keep the `:00` schedule and three active runs for backfills, set the DAG timeout to 30 minutes and Kafka waits to 10 minutes, and use 20 as the new active-task limit.
+
+• Updated `events__hourly`.
+
+| Parameter | Previous | New |
+|---|---:|---:|
+| Schedule | `:00` | Unchanged |
+| Max active tasks | 12 | **20** |
+| Max active runs | 3 | Unchanged |
+| DAG timeout | 120 min | **30 min** |
+| Kafka sensor timeout | 20 min | **10 min** |
+
+Added a code comment explaining the intentional concurrency for backfills.
+
+All 56 tasks, 27 Kafka sensor timeouts, and 24 downstream sensors verified locally. Task notes and rollout considerations updated.
+
+Changes remain uncommitted.
+
+
+Q:
+
+› Actually, we have to consider this possible concurrency limitation: how many concurrent queries (dbt models) of this type can be handled by our clickhouse (CH) instance. In /workspace you can find repositories related to this matter: '''gameram-data-deployments/
+gameram-dwh/
+'''
+
+
+A:
+
+• I’ll trace the dbt queries, Airflow pool limits, and ClickHouse configuration across all three repositories to see what could limit concurrency and what needs runtime measurements.
+
+• The production Terraform file specifies an `r8g.xlarge`, and the event models share Airflow’s `dbt_pool` with other DAGs. I’ll check the model SQL and available runtime evidence. The DAG’s 20-task limit alone doesn’t tell us how many queries ClickHouse can sustain.
+
+• This is an important consideration. I've investigated both repositories, and **I would be cautious about allowing 20 simultaneous dbt model executions** on this instance.
+
+### 1. ClickHouse infrastructure
+
+According to [production Terraform configuration](../gameram-data-deployments/clickhouse/terraform/environments/prod.tfvars):
+
+| Resource | Configuration |
+|---|---|
+| EC2 instance | `r8g.xlarge` |
+| vCPU | 4 |
+| RAM | 32 GiB |
+| Data volume | 600 GiB gp3 |
+| IOPS | 3,000 |
+| Throughput | 125 MiB/s |
+| ClickHouse | 25.9.3.48 |
+
+CPU and memory specifications confirmed against [AWS documentation](https://aws.amazon.com/ec2/instance-types/r8g/).
+
+These are deployment configuration values. I couldn't verify the live instance.
+
+### 2. Event model workload
+
+All 27 event models use the incremental `delete+insert` strategy. Each execution involves several operations:
+
+- Reading hourly data from S3.
+- Creating an intermediate table.
+- Deleting matching existing records.
+- Inserting new records.
+- Removing the intermediate table.
+
+I found no explicit `max_threads` or `max_memory_usage` limits in these models.
+
+### 3. Competing workloads
+
+Both major ClickHouse ingestion DAGs start at minute zero.
+
+| DAG | dbt tasks | Max active tasks |
+|---|---:|---:|
+| `events__hourly` | 27 | 20 |
+| `postgres_history` | 106 | 16 |
+| **Total** | **133** | **36** |
+
+The theoretical combined ceiling is 36 concurrent tasks, subject to available workers, pool slots and other running tasks.
+
+### 4. We already have a concurrency control mechanism
+
+Both DAGs use the same Airflow pool, **`dbt_pool`**, with one slot per dbt task.
+
+This gives us a convenient way to control aggregate ClickHouse workload independently of individual DAG concurrency.
+
+I'd recommend retaining `max_active_tasks=20` provisionally and using the shared pool to govern database concurrency. The appropriate pool size needs runtime measurements, particularly CPU utilization, memory consumption, query duration and concurrent query counts.
+
+I've recorded the findings under **VAL-13**.
+
+**What is the current number of slots configured for `dbt_pool` in Airflow?** That is the most useful next piece of information.
+
+
+Q:
+
+› I have info about actual pool size: '''| Pool | Slots | Intended workload (presumably) |
+|---|---:|---|
+| `dbt_pool` | 30 | dbt transformations |
+| `default_pool` | 30 | General-purpose tasks |
+| `sensors_pool` | 30 | Sensors |
+| **Total** | **90** | |'''
+
+
+A:
+
+• I’ll record the confirmed pool sizes and check what the 30-slot `dbt_pool` means for the proposed increase from 12 to 20 active tasks.
+
+• Recorded the actual pool sizes under **VAL-13**.
+
+| Pool | Slots |
+|---|---:|
+| `dbt_pool` | 30 |
+| `default_pool` | 30 |
+| `sensors_pool` | 30 |
+| **Total** | **90** |
+
+### Implications for ClickHouse
+
+| DAG | Previous limit | Proposed limit |
+|---|---:|---:|
+| `events__hourly` | 12 | 20 |
+| `postgres_history` | 16 | 16 |
+| Combined | 28 | 36 |
+| Effective dbt ceiling | 28 | 30 |
+
+The shared pool limits these two DAGs to 30 concurrent dbt tasks collectively, assuming no other pool consumers.
+
+However, **30 concurrent dbt tasks on a 4-vCPU, 32-GiB ClickHouse instance is worth investigating**. Individual queries can themselves use multiple threads, and other ClickHouse clients operate outside Airflow's pool.
+
+### My recommendation
+
+Before deciding on concurrency limits, let's collect actual ClickHouse statistics from `system.query_log`:
+
+- Peak concurrent queries.
+- Query execution duration and memory consumption.
+- CPU consumption.
+- Query failures and resource-limit exceptions.
+- Workload distribution throughout the hour.
+
+This would give us an empirical basis for tuning both individual DAG concurrency and `dbt_pool` capacity.
+
+No code changes made.
+
+
+Q:
+
+› And we have MWAA parameters: '''mw1.small
+Maximum worker count 10
+Minimum worker count 1
+celery.worker_autoscale 3,2
+'''
+
+
+A:
+
+• I’ll check how MWAA applies `celery.worker_autoscale` on `mw1.small`, then record how the worker limits interact with the three Airflow pools.
+
+• This gives us a much clearer picture of our actual concurrency constraints.
+
+### MWAA capacity
+
+| Parameter | Value |
+|---|---:|
+| Environment | `mw1.small` |
+| Minimum workers | 1 |
+| Maximum workers | 10 |
+| `celery.worker_autoscale` | `3,2` |
+| Minimum processes per worker | 2 |
+| Maximum processes per worker | 3 |
+| **Maximum concurrent worker tasks** | **30** |
+
+AWS confirms that `celery.worker_autoscale` specifies maximum and minimum concurrency per worker. [MWAA documentation](https://docs.aws.amazon.com/mwaa/latest/userguide/configuring-env-variables.html)
+
+### Pools versus execution capacity
+
+| Resource | Capacity |
+|---|---:|
+| `dbt_pool` | 30 |
+| `default_pool` | 30 |
+| `sensors_pool` | 30 |
+| Total pool slots | 90 |
+| **Actual worker ceiling** | **30** |
+
+This means any single pool could theoretically occupy every available worker slot.
+
+### Beginning-of-hour workload
+
+Consider just three Bronze DAGs:
+
+| DAG | Start | Max active tasks |
+|---|---|---:|
+| `events__hourly` | :00 | 20 |
+| `postgres_history` | :00 | 16 |
+| `compactions` | :01 | 20 |
+| **Combined limits** | | **56** |
+
+That's **187% of maximum worker capacity**, before accounting for Silver, Gold, and other workloads. Actual simultaneous demand depends on task dependencies, sensor rescheduling, and execution durations.
+
+Additionally, MWAA scales workers in response to running and queued tasks, so full capacity may take time to become available. [MWAA autoscaling documentation](https://docs.aws.amazon.com/mwaa/latest/userguide/mwaa-autoscaling.html)
+
+### My assessment
+
+We have three separate constraints to balance:
+
+1. **MWAA execution capacity** — 30 concurrent tasks at full scale.
+2. **ClickHouse processing capacity** — still to be measured.
+3. **EMR processing capacity** — independent Spark execution resources.
+
+I'd reconsider our `max_active_tasks=20` decision for `events__hourly` once we establish ClickHouse capacity. We should also investigate whether reducing `dbt_pool` slots would protect both ClickHouse and other Airflow workloads.
+
+Recorded under **VAL-14**. No code changes made.
+
+
+Q:
+
+› Well, I can run some queries on CH right now, investigating current load. Should we do that?
+
+
+A:
+
+• Yes. I’ll check the ClickHouse system-table fields and give you a short set of read-only queries for current load and recent hourly peaks.
+
+• Absolutely. This is a good opportunity to establish an **empirical baseline before deploying our scheduling changes**.
+
+I'd start with four read-only queries. All operate on ClickHouse system tables.
+
+### 1. Effective concurrency and memory settings
+
+```sql
+SELECT
+    name,
+    value,
+    changed
+FROM system.settings
+WHERE name IN (
+    'max_threads',
+    'max_insert_threads',
+    'max_memory_usage',
+    'max_memory_usage_for_user',
+    'max_concurrent_queries_for_user',
+    'max_concurrent_queries_for_all_users',
+    'max_execution_time'
+)
+ORDER BY name;
+```
+
+Ideally, execute this under the same ClickHouse user that Airflow dbt uses, since settings may differ between users.
+
+### 2. Current server load
+
+```sql
+SELECT
+    metric,
+    value
+FROM system.metrics
+WHERE metric IN (
+    'Query',
+    'Merge',
+    'PartMutation',
+    'MemoryTracking',
+    'BackgroundMergesAndMutationsPoolTask',
+    'GlobalThreadActive'
+)
+ORDER BY metric;
+```
+
+### 3. Currently running queries
+
+```sql
+SELECT
+    user,
+    query_kind,
+    round(elapsed, 2) AS elapsed_sec,
+    formatReadableSize(memory_usage) AS memory,
+    formatReadableSize(peak_memory_usage) AS peak_memory,
+    formatReadableSize(read_bytes) AS data_read,
+    length(thread_ids) AS participating_threads,
+    left(query, 150) AS query_fragment
+FROM system.processes
+WHERE query_id != currentQueryID()
+ORDER BY memory_usage DESC;
+```
+
+This will help us understand which workloads are competing for resources. Redact any sensitive query fragments before sharing.
+
+### 4. Historical workload distribution over the last 24 hours
+
+This is particularly interesting for our scheduling task.
+
+```sql
+SELECT
+    toMinute(toTimeZone(query_start_time, 'UTC')) AS minute,
+    count() AS queries,
+    round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+    round(quantile(0.95)(query_duration_ms) / 1000, 2) AS p95_sec,
+    formatReadableSize(avg(memory_usage)) AS avg_memory,
+    formatReadableSize(max(memory_usage)) AS max_memory,
+    formatReadableSize(sum(read_bytes)) AS total_read
+FROM system.query_log
+WHERE event_date >= yesterday()
+    AND query_start_time >= now() - INTERVAL 24 HOUR
+    AND type = 'QueryFinish'
+    AND is_initial_query = 1
+    AND query_duration_ms >= 100
+GROUP BY minute
+ORDER BY minute;
+```
+
+This gives us a 60-row profile of query starts throughout the hour, aggregated across the last day. It excludes very short queries. We'll calculate actual overlapping query concurrency separately.
+
+The relevant system tables are documented in [system.metrics](https://clickhouse.com/docs/operations/system-tables/metrics), [system.processes](https://clickhouse.com/docs/operations/system-tables/processes), and [system.query_log](https://clickhouse.com/docs/operations/system-tables/query_log).
+
+**Let's start with queries 1–3.** Based on their results, we can refine our historical analysis and isolate the dbt workload specifically.
+
+
+Q:
+
+› OK, I have the results: '''
+--  ### 1. Effective concurrency and memory settings
+ --  Ideally, execute this under the same ClickHouse user that Airflow dbt uses, since settings may differ between users.
+  SELECT
+      name,
+      value,
+      changed
+  FROM system.settings
+  WHERE name IN (
+      'max_threads',
+      'max_insert_threads',
+      'max_memory_usage',
+      'max_memory_usage_for_user',
+      'max_concurrent_queries_for_user',
+      'max_concurrent_queries_for_all_users',
+      'max_execution_time'
+  )
+  ORDER BY name;
+/*
+name                                |value    |changed|
+------------------------------------+---------+-------+
+max_concurrent_queries_for_all_users|0        |      0|
+max_concurrent_queries_for_user     |0        |      0|
+max_execution_time                  |0        |      0|
+max_insert_threads                  |0        |      0|
+max_memory_usage                    |0        |      0|
+max_memory_usage_for_user           |0        |      0|
+max_threads                         |'auto(4)'|      0|
+*/
+
+
+-- ### 2. Current server load
+  SELECT
+      metric,
+      value
+  FROM system.metrics
+  WHERE metric IN (
+      'Query',
+      'Merge',
+      'PartMutation',
+      'MemoryTracking',
+      'BackgroundMergesAndMutationsPoolTask',
+      'GlobalThreadActive'
+  )
+  ORDER BY metric;
+/*
+metric                              |value     |
+------------------------------------+----------+
+BackgroundMergesAndMutationsPoolTask|         0|
+GlobalThreadActive                  |       750|
+MemoryTracking                      |1681392549|
+Merge                               |         0|
+PartMutation                        |         0|
+Query                               |         1|
+*/
+
+
+
+
+--  ### 3. Currently running queries
+--  This will help us understand which workloads are competing for resources. Redact any sensitive query fragments before sharing.
+  SELECT
+      user,
+      query_kind,
+      round(elapsed, 2) AS elapsed_sec,
+      formatReadableSize(memory_usage) AS memory,
+      formatReadableSize(peak_memory_usage) AS peak_memory,
+      formatReadableSize(read_bytes) AS data_read,
+      length(thread_ids) AS participating_threads,
+      left(query, 150) AS query_fragment
+  FROM system.processes
+  WHERE query_id != currentQueryID()
+  ORDER BY memory_usage DESC;
+/*
+user|query_kind|elapsed_sec|memory|peak_memory|data_read|participating_threads|query_fragment|
+----+----------+-----------+------+-----------+---------+---------------------+--------------+
+*/
+
+
+--  ### 4. Historical workload distribution over the last 24 hours
+--  This is particularly interesting for our scheduling task.
+--  This gives us a 60-row profile of query starts throughout the hour, aggregated across the last day. It excludes very short queries. We'll calculate actual overlapping query concurrency separately.
+  SELECT
+      toMinute(toTimeZone(query_start_time, 'UTC')) AS minute,
+      count() AS queries,
+      round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+      round(quantile(0.95)(query_duration_ms) / 1000, 2) AS p95_sec,
+      formatReadableSize(avg(memory_usage)) AS avg_memory,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      formatReadableSize(sum(read_bytes)) AS total_read
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND query_duration_ms >= 100
+  GROUP BY minute
+  ORDER BY minute;
+/*
+minute|queries|avg_sec|p95_sec|avg_memory|max_memory|total_read|
+------+-------+-------+-------+----------+----------+----------+
+     0|      4|  27.79|  81.63|656.16 MiB|1.60 GiB  |1.72 GiB  |
+     1|     14|   6.64|  25.71|618.22 MiB|2.73 GiB  |14.51 GiB |
+     2|     73|   3.48|   6.22|115.40 MiB|1.96 GiB  |7.08 GiB  |
+     3|     80|   4.64|  13.83|52.91 MiB |2.68 GiB  |3.52 GiB  |
+     4|     96|   1.15|   4.59|78.93 MiB |1.96 GiB  |20.49 GiB |
+     5|    123|    1.8|   7.48|131.48 MiB|5.11 GiB  |24.42 GiB |
+     6|    165|   2.28|  13.86|27.16 MiB |1.95 GiB  |17.04 GiB |
+     7|    307|   2.78|  14.81|57.71 MiB |1.96 GiB  |31.67 GiB |
+     8|    365|    3.3|  15.27|30.12 MiB |1.96 GiB  |14.09 GiB |
+     9|    545|   3.73|  15.68|17.04 MiB |1.93 GiB  |15.91 GiB |
+    10|    714|   3.82|  15.43|20.21 MiB |1.95 GiB  |29.33 GiB |
+    11|    721|   4.84|  15.68|20.06 MiB |5.09 GiB  |62.17 GiB |
+    12|    792|   3.83|  15.58|20.79 MiB |794.46 MiB|129.05 GiB|
+    13|    944|   4.39|  15.72|28.24 MiB |971.83 MiB|232.70 GiB|
+    14|    950|   3.38|  15.58|45.30 MiB |1.75 GiB  |327.24 GiB|
+    15|    868|   2.25|  14.85|63.20 MiB |1.02 GiB  |633.86 GiB|
+    16|    906|   1.69|   7.38|74.48 MiB |3.82 GiB  |456.86 GiB|
+    17|    829|    1.6|   6.05|115.71 MiB|15.32 GiB |577.37 GiB|
+    18|    906|   1.81|   6.56|110.48 MiB|3.82 GiB  |549.79 GiB|
+    19|    745|   1.95|   6.58|140.02 MiB|5.09 GiB  |491.31 GiB|
+    20|    598|   2.49|    9.1|161.04 MiB|3.83 GiB  |409.68 GiB|
+    21|    421|   2.72|   6.55|245.66 MiB|13.88 GiB |210.11 GiB|
+    22|    460|   3.25|   6.03|205.75 MiB|3.82 GiB  |185.10 GiB|
+    23|    376|   2.64|   9.48|259.99 MiB|5.11 GiB  |199.17 GiB|
+    24|    156|   2.42|   7.48|325.11 MiB|5.13 GiB  |89.33 GiB |
+    25|    137|   3.42|  10.19|476.09 MiB|5.12 GiB  |119.62 GiB|
+    26|    110|    3.2|   8.88|425.59 MiB|12.87 GiB |71.08 GiB |
+    27|     43|   7.75|  37.66|1.17 GiB  |5.11 GiB  |96.95 GiB |
+    28|     30|   6.76|  37.95|1.08 GiB  |5.11 GiB  |56.21 GiB |
+    29|     23|   5.31|   7.24|1.84 GiB  |17.16 GiB |70.73 GiB |
+    30|     13|   6.04|  26.83|1.11 GiB  |5.29 GiB  |23.94 GiB |
+    31|     17|   7.53|  36.32|1.33 GiB  |5.11 GiB  |43.05 GiB |
+    32|     15|   8.45|  37.82|1.32 GiB  |5.11 GiB  |42.69 GiB |
+    33|      9|    6.9|  25.19|870.49 MiB|5.11 GiB  |23.40 GiB |
+    34|      2|   2.89|   3.96|97.57 MiB |194.10 MiB|2.88 GiB  |
+    35|     12|   8.92|  37.53|1.10 GiB  |5.12 GiB  |39.01 GiB |
+    36|      5|   9.99|  33.87|1.11 GiB  |5.11 GiB  |15.58 GiB |
+    37|     13|  16.92|  42.69|2.04 GiB  |5.11 GiB  |60.68 GiB |
+    38|     12|  18.75|   48.7|2.19 GiB  |5.13 GiB  |57.58 GiB |
+    39|     11|   12.7|  40.84|1.49 GiB  |5.11 GiB  |43.93 GiB |
+    40|      3|   4.17|   4.31|194.11 MiB|194.12 MiB|8.98 GiB  |
+    41|     11|   8.14|  27.16|801.10 MiB|5.10 GiB  |22.14 GiB |
+    42|      4|   4.09|   4.56|194.10 MiB|194.12 MiB|11.76 GiB |
+    43|      8|    3.7|   9.32|229.56 MiB|755.23 MiB|10.41 GiB |
+    44|      3|   4.16|   4.21|194.10 MiB|194.11 MiB|8.88 GiB  |
+    45|      4|   4.13|   4.17|194.10 MiB|194.11 MiB|11.53 GiB |
+    46|      5|   3.44|   4.34|163.70 MiB|194.11 MiB|11.76 GiB |
+    47|      4|  12.09|  31.02|1.42 GiB  |5.10 GiB  |18.55 GiB |
+    48|      3|   4.24|    4.4|194.11 MiB|194.11 MiB|8.77 GiB  |
+    49|      4|   4.03|   4.28|194.11 MiB|194.12 MiB|11.78 GiB |
+    50|      5|   9.82|  29.86|1.14 GiB  |5.11 GiB  |18.52 GiB |
+    51|     31|  15.57|  36.82|2.18 GiB  |5.12 GiB  |135.63 GiB|
+    52|     12|  17.08|  38.21|2.20 GiB  |5.10 GiB  |60.27 GiB |
+    53|     11|  11.72|   37.7|1.47 GiB  |5.11 GiB  |41.02 GiB |
+    54|      8|  10.48|  35.95|1.36 GiB  |5.10 GiB  |28.31 GiB |
+    55|     10|   2.48|   5.43|474.63 MiB|1.96 GiB  |12.79 GiB |
+    56|     12|   3.96|   7.86|742.80 MiB|1.96 GiB  |19.79 GiB |
+    57|     14|   2.68|   6.41|633.81 MiB|1.96 GiB  |16.80 GiB |
+    58|      9|   5.66|   7.61|1.37 GiB  |1.96 GiB  |20.86 GiB |
+    59|      8|   3.54|    6.2|607.30 MiB|1.95 GiB  |15.57 GiB |
+*/
+ '''
+
+
+A:
+
+• I’ll calculate how concentrated the workload is and check which conclusions the data supports about the proposed 20-task limit.
+
+• Very useful results! We now have evidence of a pronounced workload imbalance on ClickHouse itself.
+
+## 1. ClickHouse resource configuration
+
+| Parameter | Value | Interpretation |
+|---|---|---|
+| `max_threads` | `auto(4)` | Up to four processing threads per query |
+| `max_memory_usage` | 0 | No explicit per-query memory limit |
+| `max_memory_usage_for_user` | 0 | No explicit per-user memory limit |
+| `max_concurrent_queries_for_user` | 0 | No explicit per-user concurrency limit |
+| `max_execution_time` | 0 | No explicit query execution timeout |
+
+These are effective session settings. We should confirm whether the dbt user has the same settings. Server-wide resource limits may still apply.
+
+## 2. Current load
+
+At the moment of observation:
+
+- Tracked memory — **1.57 GiB**.
+- Active merges — 0.
+- Active mutations — 0.
+- Other visible running queries — 0.
+
+ClickHouse was practically idle from a foreground query perspective.
+
+`GlobalThreadActive = 750` deserves separate investigation. It represents global thread pool activity, including internal work, and cannot be interpreted as 750 concurrent SQL queries. [ClickHouse metrics reference](https://clickhouse.com/docs/operations/system-tables/metrics)
+
+## 3. Historical workload distribution
+
+I've aggregated your results into time windows.
+
+| Minutes | Queries | Share | Data read | Share |
+|---|---:|---:|---:|---:|
+| 00–09 | 1,772 | 13.9% | 150 GiB | 2.5% |
+| 10–14 | 4,121 | 32.2% | 780 GiB | 13.0% |
+| 15–19 | 4,254 | 33.3% | 2,709 GiB | 45.2% |
+| 20–24 | 2,011 | 15.7% | 1,093 GiB | 18.2% |
+| 25–59 | 621 | 4.9% | 1,261 GiB | 21.0% |
+| **Total** | **12,779** | **100%** | **5,995 GiB** | **100%** |
+
+These figures cover successful initial queries lasting at least 100 ms, grouped by their starting minute.
+
+### Query starts
+
+```text
+00–09  ███████                  13.9%
+10–14  ████████████████         32.2%
+15–19  █████████████████        33.3%
+20–24  ████████                 15.7%
+25–59  ██                        4.9%
+```
+
+### Data read
+
+```text
+00–09  █                         2.5%
+10–14  ███████                  13.0%
+15–19  ███████████████████████  45.2%
+20–24  █████████                18.2%
+25–59  ███████████              21.0%
+```
+
+**80.1% of qualifying queries start between minutes 10 and 23**, accounting for approximately 75% of reported data reads.
+
+This supports our original motivation for schedule optimization.
+
+However, the second half of the hour contains fewer but substantially heavier individual queries. It isn't necessarily free capacity.
+
+## 4. Memory consumption
+
+Several observations stand out:
+
+| Minute | Maximum individual query memory |
+|---|---:|
+| 17 | 15.32 GiB |
+| 21 | 13.88 GiB |
+| 26 | 12.87 GiB |
+| 29 | 17.16 GiB |
+
+The largest observed query consumed approximately **54% of the configured instance's physical RAM**.
+
+We need to identify these queries before moving additional workloads into their execution windows.
+
+## 5. Next investigation — actual concurrency
+
+We now need to measure overlapping queries and distinguish event processing from other workloads.
+
+ClickHouse provides the convenient [`maxIntersections`](https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/maxintersections) aggregate function for calculating peak interval overlap.
+
+### Query 5 — Peak concurrency by user
+
+```sql
+SELECT
+    user,
+    count() AS queries,
+    maxIntersections(
+        toUnixTimestamp64Micro(query_start_time_microseconds),
+        toUnixTimestamp64Micro(event_time_microseconds)
+    ) AS peak_concurrency,
+    round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+    round(quantile(0.95)(query_duration_ms) / 1000, 2) AS p95_sec,
+    formatReadableSize(avg(memory_usage)) AS avg_memory,
+    formatReadableSize(max(memory_usage)) AS max_memory,
+    formatReadableSize(sum(read_bytes)) AS total_read
+FROM system.query_log
+WHERE event_date >= yesterday()
+    AND query_start_time >= now() - INTERVAL 24 HOUR
+    AND type = 'QueryFinish'
+    AND is_initial_query = 1
+    AND query_duration_ms >= 100
+GROUP BY user
+ORDER BY peak_concurrency DESC;
+```
+
+### Query 6 — Identify memory-intensive queries
+
+```sql
+SELECT
+    user,
+    query_kind,
+    normalized_query_hash,
+    count() AS executions,
+    round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+    formatReadableSize(avg(memory_usage)) AS avg_memory,
+    formatReadableSize(max(memory_usage)) AS max_memory,
+    formatReadableSize(sum(read_bytes)) AS total_read,
+    any(tables) AS affected_tables
+FROM system.query_log
+WHERE event_date >= yesterday()
+    AND query_start_time >= now() - INTERVAL 24 HOUR
+    AND type = 'QueryFinish'
+    AND is_initial_query = 1
+    AND memory_usage >= 1024 * 1024 * 1024
+GROUP BY
+    user,
+    query_kind,
+    normalized_query_hash
+ORDER BY max(memory_usage) DESC
+LIMIT 20;
+```
+
+### Query 7 — Resource-related failures
+
+```sql
+SELECT
+    user,
+    exception_code,
+    count() AS failures,
+    formatReadableSize(max(memory_usage)) AS max_memory,
+    left(any(exception), 200) AS example
+FROM system.query_log
+WHERE event_date >= yesterday()
+    AND query_start_time >= now() - INTERVAL 24 HOUR
+    AND type IN (
+        'ExceptionBeforeStart',
+        'ExceptionWhileProcessing'
+    )
+    AND is_initial_query = 1
+GROUP BY user, exception_code
+ORDER BY failures DESC;
+```
+
+Please redact any sensitive exception details before sharing.
+
+## Preliminary recommendation
+
+I'd keep the current changes to `events__hourly` pending further investigation, particularly the increase from 12 to 20 active tasks.
+
+We have evidence of workload concentration, but we haven't established whether ClickHouse is CPU-bound, memory-bound, I/O-bound, or has sufficient spare capacity.
+
+Recorded the baseline under **VAL-15**. No code changes made.
+
+
+Q:
+
+› OK, got the results: '''
+-- ### Query 5 — Peak concurrency by user
+  SELECT
+      user,
+      count() AS queries,
+      maxIntersections(
+          toUnixTimestamp64Micro(query_start_time_microseconds),
+          toUnixTimestamp64Micro(event_time_microseconds)
+      ) AS peak_concurrency,
+      round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+      round(quantile(0.95)(query_duration_ms) / 1000, 2) AS p95_sec,
+      formatReadableSize(avg(memory_usage)) AS avg_memory,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      formatReadableSize(sum(read_bytes)) AS total_read
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND query_duration_ms >= 100
+  GROUP BY user
+  ORDER BY peak_concurrency DESC;
+/*
+user            |queries|peak_concurrency|avg_sec|p95_sec|avg_memory|max_memory|total_read|
+----------------+-------+----------------+-------+-------+----------+----------+----------+
+gameram_dbt     |  11731|              10|   2.95|  15.13|70.27 MiB |17.16 GiB |4.68 TiB  |
+gameram_superset|     10|               5|   1.21|   2.64|382.93 MiB|733.74 MiB|3.47 GiB  |
+gameram_airflow |    640|               3|   1.81|    5.1|357.23 MiB|1.13 GiB  |264.32 GiB|
+agoncharov      |     36|               3|   7.51|  52.68|486.15 MiB|2.73 GiB  |13.56 GiB |
+gameram_spark   |    346|               2|  10.08|  39.24|1.65 GiB  |5.13 GiB  |920.31 GiB|
+vfedulov        |      2|               1|   0.63|   0.67|7.34 MiB  |9.44 MiB  |1.08 MiB  |
+ngolovin        |      1|               1|   0.24|   0.24|3.07 MiB  |3.07 MiB  |491.25 KiB|
+*/
+
+
+
+
+--  ### Query 6 — Identify memory-intensive queries
+  SELECT
+      user,
+      query_kind,
+      normalized_query_hash,
+      count() AS executions,
+      round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+      formatReadableSize(avg(memory_usage)) AS avg_memory,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      formatReadableSize(sum(read_bytes)) AS total_read,
+      toString(any(tables)) AS affected_tables_str,
+      any(tables) AS affected_tables
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND memory_usage >= 1024 * 1024 * 1024
+  GROUP BY
+      user,
+      query_kind,
+      normalized_query_hash
+  ORDER BY max(memory_usage) DESC
+  LIMIT 20;
+/*
+user         |query_kind|normalized_query_hash|executions|avg_sec|avg_memory|max_memory|total_read|affected_tables_str                                                                                                                                                                                                                                            |affected_tables                            |
+-------------+----------+---------------------+----------+-------+----------+----------+----------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------------------------------------------+
+gameram_dbt  |Insert    | 18248838329045057781|         1|  15.12|17.16 GiB |17.16 GiB |32.07 GiB |['analytics.direct_chat_victims__dbt_new_data_e78b1627_1f8e_4323_81c3_7254d4ee1617','analytics.permanent_banned_users','analytics.user_profile_history','events.int_chat_message_events']                                                                      |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    | 16589507460441037231|         1|  19.16|15.32 GiB |15.32 GiB |7.40 GiB  |['intermediate.postgres_history__tribe','intermediate.postgres_history__tribe__scd2','intermediate.postgres_history__tribe__scd2__dbt_new_data_f6709b26_1652_42a5_8db5_7b55f77b7041']                                                                          |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  6149414688732712118|         1| 165.43|13.88 GiB |13.88 GiB |8.11 GiB  |['_table_function.values','analytics.push_types','analytics.user_profile_history','analytics.user_profile_snapshot','analytics.user_sessions','analytics.users_push_statistics__dbt_new_data_8a27ed40_b97f_4990_9689_47a2e9035b66','cdc.postgres_snapshot__mobi|Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    | 12923197138988400475|         1| 104.35|12.87 GiB |12.87 GiB |11.81 GiB |['analytics.audience_daily__dbt_backup','analytics.int_audience_contributions','analytics.permanent_banned_users','analytics.user_profile_history','intermediate.postgres_history__blocked_email_domains']                                                     |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    | 10828209502897474094|         1|  29.75|8.19 GiB  |8.19 GiB  |2.81 GiB  |['_table_function.values','analytics.push_dashboard_events__dbt_new_data_89f0d1cf_49cc_4267_9d79_e01fb475f714','analytics.push_types','analytics.user_profile_history','events.int_push_sent_events','events.int_ui_events']                                   |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  6222024735154318916|         1|  18.19|5.29 GiB  |5.29 GiB  |4.80 GiB  |['analytics.audience_acquisition_daily__dbt_backup','analytics.int_audience_acquisition_attributes','analytics.int_audience_installs','analytics.permanent_banned_users','analytics.user_profile_history','intermediate.postgres_history__blocked_email_domains|Can't resolve array data type Array(String)|
+gameram_spark|Select    | 13176531650652452700|        76|  37.66|5.10 GiB  |5.13 GiB  |740.38 GiB|['analytics.user_profile_history','analytics.user_profile_snapshot']                                                                                                                                                                                           |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  4629810942246498167|         1|  28.38|4.59 GiB  |4.59 GiB  |5.44 GiB  |['analytics.direct_chats_dashboard__dbt_new_data_4c34c777_ced3_4880_aa10_8b6eac1eaf72','analytics.user_profile_history','analytics.user_sessions','events.int_chat_message_events','intermediate.int_direct_chats_current']                                    |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  5466213341273633859|        24|  14.71|3.82 GiB  |3.83 GiB  |38.14 GiB |['cdc.postgres_snapshot__account_device','cdc.postgres_snapshot__account_languages','cdc.postgres_snapshot__device_languages','cdc.postgres_snapshot__language','cdc.postgres_snapshot__mobile_device_info','intermediate.postgres_history__account_device__scd|Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  3969930660705103851|         1|   1.75|3.16 GiB  |3.16 GiB  |1.44 GiB  |['analytics.metrics__user_sessions_count','analytics.user_profile_history','analytics.user_registrations_retention__dbt_new_data_d770337c_a1bb_4f75_ae02_16999d3601f8']                                                                                        |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  8812123174141304945|         1|   4.93|3.10 GiB  |3.10 GiB  |1.59 GiB  |['intermediate.postgres_history__game','intermediate.postgres_history__game__scd2','intermediate.postgres_history__game__scd2__dbt_new_data_e2b04000_138b_47be_9951_27ee09807cb9']                                                                             |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    | 11196431941316961200|         1|  13.09|3.04 GiB  |3.04 GiB  |5.97 GiB  |['analytics.audience_retention_weekly__dbt_backup','analytics.int_audience_acquisition_attributes','analytics.int_audience_contributions','analytics.int_audience_registrations','analytics.permanent_banned_users','analytics.user_profile_history','intermedi|Can't resolve array data type Array(String)|
+agoncharov   |Insert    | 15098034982278528723|         1|  61.81|2.73 GiB  |2.73 GiB  |1.91 GiB  |['_table_function.s3','sandbox.tmr_20261216_r1_actions_final','sandbox.tmr_20261216_r1_installs']                                                                                                                                                              |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  3888043944449348383|         1| 257.21|2.68 GiB  |2.68 GiB  |145.78 MiB|['_table_function.s3','analytics.plus_subscription_intervals__dbt_backup','s3_gameram_data.s3_kafka_compaction__plus_subscription_event']                                                                                                                      |Can't resolve array data type Array(String)|
+gameram_spark|Select    |  7087888203932427641|         1|  15.04|2.64 GiB  |2.64 GiB  |3.63 GiB  |['analytics.user_profile_history','analytics.user_profile_snapshot']                                                                                                                                                                                           |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  9641072277978138965|        24|  48.41|2.20 GiB  |2.29 GiB  |163.87 GiB|['_table_function.values','analytics.countries_and_regions','analytics.country','analytics.region','analytics.user_profile_history__dbt_new_data_4fc24dfb_b5b9_4be3_ab45_6c771fd9508b','cdc.postgres_snapshot__account','cdc.postgres_snapshot__account_device'|Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    |  6971981795536725806|         1|   3.98|2.16 GiB  |2.16 GiB  |561.09 MiB|['analytics.int_account_udid_first_seen','analytics.int_audience_devices','analytics.int_audience_installs__dbt_backup','analytics.int_audience_registrations']                                                                                                |Can't resolve array data type Array(String)|
+agoncharov   |Insert    |  7973303029221980254|         1|   0.89|2.08 GiB  |2.08 GiB  |518.67 MiB|['sandbox.tenjin_marketing_installs_prototype','sandbox.tmr_20261216_r1_installs','sandbox.tmr_20261216_r1_profiles','sandbox.tmr_20261216_r1_raw']                                                                                                            |Can't resolve array data type Array(String)|
+gameram_dbt  |Insert    | 15589186167317250669|         1|   2.78|1.97 GiB  |1.97 GiB  |418.50 MiB|['analytics.common_metrics','analytics.int_account_udid_first_seen','analytics.int_audience_contributions__dbt_new_data_82eff0e0_9894_485f_aa77_25683baa84a2','system.one']                                                                                    |Can't resolve array data type Array(String)|
+gameram_spark|Select    | 12741951656158643836|        49|    6.3|1.94 GiB  |1.96 GiB  |97.69 GiB |['analytics.user_profile_history','analytics.user_profile_snapshot']                                                                                                                                                                                           |Can't resolve array data type Array(String)|
+*/
+
+
+
+-- ### Query 7 — Resource-related failures
+  SELECT
+      user,
+      exception_code,
+      count() AS failures,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      left(any(exception), 200) AS example
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND type IN (
+          'ExceptionBeforeStart',
+          'ExceptionWhileProcessing'
+      )
+      AND is_initial_query = 1
+  GROUP BY user, exception_code
+  ORDER BY failures DESC;
+/*
+user       |exception_code|failures|max_memory|example                                                                                                                                                                                                 |
+-----------+--------------+--------+----------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+vfedulov   |           394|       2|6.16 MiB  |Code: 394. DB::Exception: Query was cancelled. (QUERY_WAS_CANCELLED) (version 25.9.3.48 (official build))                                                                                               |
+ngolovin   |           164|       1|4.08 MiB  |Code: 164. DB::Exception: ngolovin: Cannot execute query in readonly mode. (READONLY) (version 25.9.3.48 (official build))                                                                              |
+gameram_dbt|           241|       1|12.48 GiB |Code: 241. DB::Exception: (total) memory limit exceeded: would use 25.44 GiB (attempt to allocate chunk of 4.02 MiB), current RSS: 27.69 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Query was |
+vfedulov   |           349|       1|7.68 MiB  |Code: 349. DB::Exception: Cannot convert NULL value to non-Nullable type: while executing 'FUNCTION CAST(not(__table2.c3) :: 3, 'Boolean'_String :: 8) -> CAST(not(__table2.c3), 'Boolean'_String) Bool |
+*/
+'''
+
+
+A:
+
+• I’ll trace the largest queries back to their DAGs and record the memory failure. The key question is which queries overlapped when ClickHouse hit its limit.
+
+• Interesting results. We have confirmed **an actual ClickHouse memory exhaustion incident** under the current scheduling configuration.
+
+This changes my assessment of the proposed concurrency increase.
+
+## 1. Observed concurrency
+
+| User | Queries | Peak concurrency | Avg duration | Max memory |
+|---|---:|---:|---:|---:|
+| `gameram_dbt` | 11,731 | 10 | 2.95 s | 17.16 GiB |
+| `gameram_superset` | 10 | 5 | 1.21 s | 733 MiB |
+| `gameram_airflow` | 640 | 3 | 1.81 s | 1.13 GiB |
+| `gameram_spark` | 346 | 2 | 10.08 s | 5.13 GiB |
+
+The observed dbt peak is **10 simultaneous successful queries**, despite having 30 Airflow pool slots available.
+
+This doesn't establish 10 as the server's capacity. It establishes our observed baseline for queries lasting at least 100 ms.
+
+## 2. Memory-intensive workloads identified
+
+I've traced the largest successful queries back to their DAGs.
+
+| DAG | Model | Peak memory |
+|---|---|---:|
+| `moderation__daily` | `direct_chat_victims` | **17.16 GiB** |
+| `postgres_history` | `postgres_history__tribe__scd2` | **15.32 GiB** |
+| `marts__analytics` | `users_push_statistics` | **13.88 GiB** |
+| `marts__analytics` | `audience_daily` | **12.87 GiB** |
+| `marts__analytics` | `push_dashboard_events` | 8.19 GiB |
+| `marts__analytics` | `audience_acquisition_daily` | 5.29 GiB |
+| `chats__daily` | `direct_chats_dashboard` | 4.59 GiB |
+
+Two particularly important observations:
+
+- None of the four largest queries appears to be an `events__hourly` model execution.
+- Both `moderation__daily` and `marts__analytics` are scheduled at **03:20 UTC**.
+
+The latter deserves special attention when we reach the Gold layer.
+
+## 3. Confirmed memory exhaustion
+
+From exception 241:
+
+| Parameter | Value |
+|---|---:|
+| Physical RAM | 32 GiB |
+| Reported server memory limit | 27.69 GiB |
+| RSS at failure | 27.69 GiB |
+| Failed query memory | 12.48 GiB |
+| Failed query user | `gameram_dbt` |
+
+For perspective, consider these hypothetical simultaneous memory peaks:
+
+| Concurrent models | Combined memory |
+|---|---:|
+| `direct_chat_victims` + `users_push_statistics` | 31.04 GiB |
+| `direct_chat_victims` + `audience_daily` | 30.03 GiB |
+| `postgres_history__tribe__scd2` + `users_push_statistics` | 29.20 GiB |
+
+Each combination exceeds the reported server limit, even before accounting for other workloads. We haven't established whether these peaks actually coincided.
+
+## 4. Let's investigate the incident
+
+I'd like to identify precisely which query failed and what was executing alongside it.
+
+### Query 8 — Memory failure and concurrent queries
+
+```sql
+WITH (
+    SELECT maxOrNull(event_time_microseconds)
+    FROM system.query_log
+    WHERE event_date >= yesterday()
+        AND user = 'gameram_dbt'
+        AND exception_code = 241
+        AND type = 'ExceptionWhileProcessing'
+) AS failure_time
+SELECT
+    toTimeZone(failure_time, 'UTC') AS failure_utc,
+    toTimeZone(query_start_time, 'UTC') AS started_utc,
+    toTimeZone(event_time, 'UTC') AS finished_utc,
+    user,
+    query_kind,
+    type,
+    exception_code,
+    round(query_duration_ms / 1000, 2) AS duration_sec,
+    formatReadableSize(memory_usage) AS memory,
+    formatReadableSize(read_bytes) AS data_read,
+    toString(tables) AS affected_tables
+FROM system.query_log
+WHERE event_date >= yesterday() - 1
+    AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
+    AND is_initial_query = 1
+    AND query_start_time_microseconds <= failure_time
+    AND event_time_microseconds >= failure_time
+ORDER BY memory_usage DESC;
+```
+
+This reconstructs logged query overlap at the failure timestamp. Individual memory figures represent query peaks and cannot be summed as an exact measurement of simultaneous memory consumption.
+
+## 5. Implications for our scheduling strategy
+
+I'm beginning to think we should distinguish two classes of dbt workloads:
+
+| Workload | Examples | Potential control |
+|---|---|---|
+| Regular hourly transformations | Event models, lightweight CDC | Shared dbt pool |
+| Memory-intensive transformations | Audience, moderation, heavy CDC | Restricted concurrency or additional pool slots per task |
+
+Airflow's `pool_slots` parameter could be particularly useful here. We could assign heavier tasks a greater slot cost while retaining concurrency for lightweight tasks.
+
+### My recommendation for `events__hourly`
+
+Keep the proposed `max_active_tasks=20` under review. We have evidence that some dbt workloads exhaust memory, but we haven't established that event models contribute significantly to that problem.
+
+Let's investigate the failed query first, then isolate the resource consumption of `events__hourly` specifically.
+
+Recorded under **VAL-16**. No additional code changes made.
+
+
+Q:
+
+› OK, I agree. Query results: '''-- ### Query 8 — Memory failure and concurrent queries
+--  This reconstructs logged query overlap at the failure timestamp. Individual memory figures represent query peaks and cannot be summed as an exact measurement of simultaneous memory consumption.
+
+  WITH (
+      SELECT maxOrNull(event_time_microseconds)
+      FROM system.query_log
+      WHERE event_date >= yesterday()
+          AND user = 'gameram_dbt'
+          AND exception_code = 241
+          AND type = 'ExceptionWhileProcessing'
+  ) AS failure_time
+  SELECT
+      toTimeZone(failure_time, 'UTC') AS failure_utc,
+      toTimeZone(query_start_time, 'UTC') AS started_utc,
+      toTimeZone(event_time, 'UTC') AS finished_utc,
+      user,
+      query_kind,
+      type,
+      exception_code,
+      round(query_duration_ms / 1000, 2) AS duration_sec,
+      formatReadableSize(memory_usage) AS memory,
+      formatReadableSize(read_bytes) AS data_read,
+      toString(tables) AS affected_tables
+  FROM system.query_log
+  WHERE event_date >= yesterday() - 1
+      AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
+      AND is_initial_query = 1
+      AND query_start_time_microseconds <= failure_time
+      AND event_time_microseconds >= failure_time
+  ORDER BY memory_usage DESC;
+/*
+ failure_utc                  |started_utc        |finished_utc       |user       |query_kind|type                    |exception_code|duration_sec|memory   |data_read|affected_tables                                                                                                                                                                                                                                                |
+-----------------------------+-------------------+-------------------+-----------+----------+------------------------+--------------+------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+2026-12-16 03:22:26.476994000|2026-12-16 03:21:28|2026-12-16 03:24:12|gameram_dbt|Insert    |QueryFinish             |             0|      165.43|13.88 GiB|8.11 GiB |['_table_function.values','analytics.push_types','analytics.user_profile_history','analytics.user_profile_snapshot','analytics.user_sessions','analytics.users_push_statistics__dbt_new_data_8a27ed40_b97f_4990_9689_47a2e9035b66','cdc.postgres_snapshot__mobi|
+2026-12-16 03:22:26.476994000|2026-12-16 03:22:02|2026-12-16 03:22:26|gameram_dbt|Insert    |ExceptionWhileProcessing|           241|       24.08|12.48 GiB|14.82 GiB|['analytics.direct_chat_victims__dbt_new_data_fdaa2c6d_fb19_4d44_8712_9830c7cf0119','analytics.permanent_banned_users','analytics.user_profile_history','events.int_chat_message_events']                                                                      |
+*/
+'''
+
+
+A:
+
+• I’ll check how those two models are scheduled and record the overlap in the task notes. Then I’ll separate what this tells us about the daily DAGs from the decision on `events__hourly`.
+
+• We found a concrete scheduling problem.
+
+### 1. ClickHouse memory failure
+
+On December 16, two heavy dbt models overlapped.
+
+| DAG | Model | Start UTC | Finish UTC | Peak memory |
+|---|---|---|---|---:|
+| `marts__analytics` | `users_push_statistics` | 03:21:28 | 03:24:12 | 13.88 GiB |
+| `moderation__daily` | `direct_chat_victims` | 03:22:02 | 03:22:26 ❌ | 12.48 GiB |
+
+Both DAGs are scheduled at **03:20 UTC**, during peak user activity.
+
+Their combined individual memory peaks amount to 26.36 GiB against a reported server limit of 27.69 GiB. Those peaks may have occurred at different times, but the overlap and memory failure are confirmed.
+
+I've recorded this in our task notes. When we reach these DAGs, we should separate their heavy computations and move them into the low-activity period.
+
+### 2. Implications for `events__hourly`
+
+The good news is that neither of these queries belongs to `events__hourly`. The `events.int_chat_message_events` table appears as an input to `direct_chat_victims`.
+
+I'd like to measure our event models specifically before deciding whether 20 concurrent tasks is appropriate.
+
+### Query 9 — Hourly event model resource consumption
+
+```sql
+SELECT
+    splitByString(
+        '__dbt_new_data_',
+        arrayFirst(
+            t -> startsWith(t, 'events.int_')
+                 AND position(t, '__dbt_new_data_') > 0,
+            tables
+        )
+    )[1] AS model,
+    count() AS executions,
+    round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+    round(max(query_duration_ms) / 1000, 2) AS max_sec,
+    formatReadableSize(avg(memory_usage)) AS avg_memory,
+    formatReadableSize(max(memory_usage)) AS max_memory,
+    formatReadableSize(sum(read_bytes)) AS total_read
+FROM system.query_log
+WHERE event_date >= yesterday()
+    AND query_start_time >= now() - INTERVAL 24 HOUR
+    AND user = 'gameram_dbt'
+    AND type = 'QueryFinish'
+    AND is_initial_query = 1
+    AND query_kind = 'Insert'
+    AND arrayExists(
+        t -> startsWith(t, 'events.int_')
+             AND position(t, '__dbt_new_data_') > 0,
+        tables
+    )
+GROUP BY model
+ORDER BY max(memory_usage) DESC;
+```
+
+This targets dbt's incremental staging inserts while excluding ordinary downstream readers. Ideally, we should see our 27 event models, each with approximately 24 executions.
+
+**My preliminary recommendation remains to keep the proposed `max_active_tasks=20` under review.** We have evidence that two heavy queries can exhaust ClickHouse memory, but we still need to establish how expensive the hourly event queries actually are.
+
+
+Q:
+
+› Query results: '''--  ### Query 9 — Hourly event model resource consumption
+--  This targets dbt's incremental staging inserts while excluding ordinary downstream readers. Ideally, we should see our 27 event models, each with approximately 24 executions.
+  SELECT
+      splitByString(
+          '__dbt_new_data_',
+          arrayFirst(
+              t -> startsWith(t, 'events.int_')
+                   AND position(t, '__dbt_new_data_') > 0,
+              tables
+          )
+      )[1] AS model,
+      count() AS executions,
+      round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+      round(max(query_duration_ms) / 1000, 2) AS max_sec,
+      formatReadableSize(avg(memory_usage)) AS avg_memory,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      formatReadableSize(sum(read_bytes)) AS total_read
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND user = 'gameram_dbt'
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND query_kind = 'Insert'
+      AND arrayExists(
+          t -> startsWith(t, 'events.int_')
+               AND position(t, '__dbt_new_data_') > 0,
+          tables
+      )
+  GROUP BY model
+  ORDER BY max(memory_usage) DESC;
+/*
+model                                        |executions|avg_sec|max_sec|avg_memory|max_memory|total_read|
+---------------------------------------------+----------+-------+-------+----------+----------+----------+
+events.int_ui_events                         |        48|   0.55|   2.18|143.92 MiB|181.34 MiB|1.65 GiB  |
+events.int_post_seen_queue_events            |        48|   0.22|   1.06|20.01 MiB |32.81 MiB |234.46 MiB|
+events.int_push_sent_events                  |        48|   0.17|   0.59|10.72 MiB |24.94 MiB |18.22 MiB |
+events.int_chat_message_events               |        48|   0.19|    0.8|12.20 MiB |22.65 MiB |65.16 MiB |
+events.int_chat_events                       |        48|   0.15|   0.63|11.13 MiB |20.85 MiB |54.19 MiB |
+events.int_lfg_search_events                 |        48|   0.17|   0.61|10.66 MiB |19.30 MiB |37.15 MiB |
+events.int_lfg_request_events                |        48|   0.18|   0.63|10.50 MiB |19.09 MiB |4.26 MiB  |
+events.int_subscription_events               |        48|   0.15|   0.67|9.89 MiB  |18.34 MiB |8.03 MiB  |
+events.int_post_event_queue_events           |        48|   0.16|   0.69|10.38 MiB |18.25 MiB |13.48 MiB |
+events.int_team_events                       |        48|   0.12|   0.49|9.24 MiB  |17.72 MiB |623.64 KiB|
+events.int_group_chat_message_events         |        48|   0.13|   0.47|9.41 MiB  |17.61 MiB |3.57 MiB  |
+events.int_chat_call_events                  |        48|   0.13|   0.48|8.74 MiB  |17.52 MiB |2.53 MiB  |
+events.int_tribe_messages                    |        48|   0.13|   0.64|9.20 MiB  |17.51 MiB |5.71 MiB  |
+events.int_status_reaction_events            |        48|   0.14|   0.56|9.98 MiB  |17.51 MiB |5.98 MiB  |
+events.int_modify_post_events                |        48|   0.14|   0.43|9.85 MiB  |17.43 MiB |1.59 MiB  |
+events.int_team_applicant_events             |        48|   0.13|   0.52|9.91 MiB  |17.40 MiB |3.99 MiB  |
+events.int_status_events                     |        48|   0.11|   0.34|9.76 MiB  |17.34 MiB |365.77 KiB|
+events.int_chat_scoring_response_events      |        48|   0.12|   0.49|8.95 MiB  |17.31 MiB |1.78 MiB  |
+events.int_chat_scoring_request_events       |        48|   0.13|   0.54|8.90 MiB  |16.79 MiB |4.10 MiB  |
+events.int_game_events                       |        48|   0.14|   0.56|9.71 MiB  |16.70 MiB |7.83 MiB  |
+events.int_tribe_chat_scoring_request_events |        48|   0.12|   0.43|7.30 MiB  |16.03 MiB |3.06 MiB  |
+events.int_tribe_chat_scoring_response_events|        48|   0.09|   0.25|7.16 MiB  |15.95 MiB |134.94 KiB|
+events.int_playerid_events                   |        48|    0.1|   0.36|6.92 MiB  |15.45 MiB |126.11 KiB|
+events.int_post_moderation_events            |        48|   0.09|   0.27|7.09 MiB  |15.27 MiB |712.45 KiB|
+events.int_moderation_events                 |        48|   0.08|   0.25|5.63 MiB  |13.64 MiB |59.14 KiB |
+events.int_plus_subscription_events          |        48|    0.1|   0.31|5.86 MiB  |13.47 MiB |490.82 KiB|
+events.int_tribe_message_moderation_events   |        48|   0.05|   0.23|2.52 MiB  |5.96 MiB  |10.82 KiB |
+*/
+'''
+
+
+A:
+
+• I’ll check why each model shows 48 inserts and calculate what the measured peaks imply for a 20-task run.
+
+• These results are encouraging. **I recommend keeping `max_active_tasks=20` for `events__hourly`.**
+
+### 1. ClickHouse resource consumption
+
+| Metric | Observed value |
+|---|---:|
+| Models | 27 |
+| Successful INSERT queries | 1,296 |
+| Largest query memory | 181.34 MiB |
+| Second-largest query memory | 32.81 MiB |
+| Longest query | 2.18 s |
+| Sum of 20 largest distinct model memory peaks | 548.41 MiB |
+| ClickHouse server memory limit | 27.69 GiB |
+
+Even if the 20 most memory-intensive distinct event models reached their observed memory peaks simultaneously, they would consume approximately **1.93% of the server memory limit**.
+
+This estimate covers the measured inserts only, excluding other operations, competing workloads and backfills.
+
+### 2. Why 48 executions instead of 24?
+
+I checked the dbt-clickhouse adapter implementation. Its incremental `delete+insert` strategy involves two INSERT operations referencing the temporary table.
+
+1. Insert new data into the staging table.
+2. Delete matching records from the destination.
+3. Insert staged data into the destination.
+
+Our query captures both inserts, so 48 executions per model is consistent with 24 hourly runs.
+
+### 3. Recommended configuration
+
+| Parameter | Previous | Proposed |
+|---|---:|---:|
+| Start minute | 0 | 0 |
+| `max_active_tasks` | 12 | **20** |
+| `max_active_runs` | 3 | 3 |
+| DAG timeout | 120 min | **30 min** |
+| Kafka sensor timeout | 20 min | **10 min** |
+
+ClickHouse memory looks sufficiently comfortable for this workload. CPU capacity and shared MWAA worker availability remain potential bottlenecks, particularly during backfills.
+
+I'd proceed with our existing changes, leave the shared pools untouched, and monitor execution times, worker queue delays and ClickHouse resource utilization after rollout.
+
+I've recorded the findings and rollout considerations in our task notes. No further code changes are needed at this point.
+
+
+Q:
+
+› Make sense, I agree. And we need to get back to CH memory consumption later, for 'silver' and 'gold' layers, yes?
+
+
+A:
+
+• I’ll add a reminder to the task notes for the Silver and Gold reviews, along with the known memory-heavy models to revisit.
+
+• Absolutely. I've recorded this in our task notes as **OPT-08**.
+
+For Silver and Gold DAGs using ClickHouse, we'll consider:
+
+- Per-model memory consumption.
+- Concurrent execution of memory-intensive queries.
+- Historical memory-related failures.
+- Schedule separation and concurrency limits.
+
+We should also revisit memory consumption earlier, when reviewing the Bronze DAG `postgres_history`, since its `postgres_history__tribe__scd2` model consumed **15.32 GiB** in a single query.
+
+`events__hourly` is ready for your approval and commit.
+
+
+Q:
+
+› Yes, and postgres_history in bronze, sure.
+
+
+A:
+
+• Confirmed. We'll include ClickHouse memory analysis in the `postgres_history` review as well.
+
+It's already recorded in **OPT-08**.
+
+
+Q:
+
+› By the way, we running each dbt model in separate airflow task, spending valuable time. Is there a possibility to run a few dbt models in one task?
+
+
+A:
+
+• I’ll check how our Airflow operator selects dbt models and how grouping them would affect Kafka waits, retries, and downstream sensors.
+
+• Yes! And I think this is a promising optimization, particularly for `events__hourly`.
+
+Our current [get_dbt_run_task](airflow/dags/extentions/dbt/operators.py) uses `DbtRunLocalOperator` with:
+
+```python
+models=[model_name],
+```
+
+The operator already supports multiple models in a single dbt invocation. We could execute the equivalent of:
+
+```bash
+dbt run --select int_lfg_search_events int_lfg_request_events --threads 1
+```
+
+### Potential benefits
+
+- Fewer Airflow tasks and scheduling operations.
+- Fewer dbt process startups and project parsing operations.
+- Reduced MWAA worker occupancy.
+- Explicit control over parallelism within each batch using `--threads`.
+
+### Potential impact on `events__hourly`
+
+Assuming we preserve individual Kafka sensors:
+
+| | Current | Grouped example |
+|---|---:|---:|
+| Kafka sensors | 27 | 27 |
+| dbt tasks | 27 | 6 |
+| Empty operators | 2 | 2 |
+| Total tasks | 56 | 35 |
+| dbt invocations | 27 | 6 |
+
+That's **78% fewer dbt invocations**.
+
+### Trade-offs
+
+- A batch must wait until all its Kafka topics are ready.
+- Retrying a failed batch may rerun successful models.
+- We lose individual model status in the Airflow UI.
+- Existing downstream sensors reference individual model task IDs.
+- Multiple dbt threads per task would require reconsidering pool capacity.
+
+### My recommendation
+
+Start with small groups of lightweight models that have similar Kafka availability and no individual downstream dependencies. Keep `--threads 1` initially to isolate the benefit of reducing startup overhead.
+
+Given that most of our event INSERT queries take approximately 100–200 milliseconds, I suspect orchestration and dbt initialization account for a substantial portion of execution time. We should measure that to confirm.
+
+I've recorded this as **OPT-09 — Batch lightweight dbt models in one Airflow task**, alongside our earlier Spark compaction optimization proposal. No code changes yet.
+
+
+Q:
+
+› Wonderful! We need to note this possible optimisation explicitly, as a result of current task and proposal for the 'optimization' task. Current scope denies such optimisations in current task.
+
+
+A:
+
+• I’ll mark dbt batching as out of scope for this task and include it in the merge request notes as a proposal for the separate optimization task.
+
+• Recorded explicitly in our task notes:
+
+- **REQ-04** — Internal workload optimizations are outside the current scope.
+- **OPT-09** — Batch lightweight dbt models into a single Airflow task, proposed for the separate optimization task.
+- **ROL-01** — Include this finding in the current merge request description.
+
+We'll continue collecting optimization opportunities as we review DAGs, leaving implementation for the dedicated task.
+
+
+Q:
+
+› Super, thanks!
+
+
+A:
+
+• You're welcome! Ready for `postgres_history` whenever you are.
+
+
+Q:
+
+› OK, postgres_history info: 216 tasks, '''
+Max Run Duration	00:24:05
+Mean Run Duration	00:20:05
+Min Run Duration	00:15:53
+'''
+
+
+A:
+
+• I’ll record the 216 tasks and run durations, check `postgres_history` dependencies and ClickHouse usage, and apply the agreed `prep` changes while preserving the current schedule and limits.
+
+• The checked-out configuration lists 53 tables, which gives 212 tasks. The UI count of 216 would fit 54 tables. I’ll verify the local count with Airflow and keep both figures in the notes.
+
+• ## `postgres_history` — Bronze
+
+Recorded the statistics and applied `prep` to [postgres_history.py](airflow/dags/batch/imports/postgres_history/postgres_history.py).
+
+### Current configuration
+
+| Parameter | Value |
+|---|---:|
+| Tasks | 216 |
+| Start minute | `:00` |
+| Max active runs | 2 |
+| Max active tasks | 16 |
+| DAG timeout | Unset |
+| Kafka sensor timeout | 45 min |
+| Catchup | Enabled |
+| Min duration | 00:15:53 |
+| Mean duration | 00:20:05 |
+| Max duration | 00:24:05 |
+
+### Internal structure
+
+54 independent table pipelines, each consisting of four sequential tasks.
+
+```text
+Kafka sensor
+    ↓
+dbt raw history
+    ↓
+dbt SCD2
+    ↓
+Schema contract check
+```
+
+Both dbt tasks have `depends_on_past=True`.
+
+### Downstream DAGs
+
+| DAG | Layer |
+|---|---|
+| `dimensions__hourly` | Silver |
+| `postgres_dumps` | Silver |
+| `entities` | Silver |
+| `common_metrics` | Gold |
+| `marts__analytics` | Gold |
+
+They depend on individual SCD2 tasks, so downstream processing can begin before the entire DAG finishes.
+
+### Considerations
+
+- This DAG occupies roughly one-third of our hourly processing window.
+- Its 45-minute Kafka timeout leaves little time for downstream processing if data arrives late.
+- We already observed a **15.32 GiB** ClickHouse query for `postgres_history__tribe__scd2`. I'd investigate its frequency before increasing concurrency.
+
+One minor discrepancy resolved during validation — our feature branch contains 53 tables, while `main` and `develop` include an additional `coin_gift_card_stock` table. I verified that their configuration produces exactly 216 tasks.
+
+**All local checks passed.** Schedule, concurrency and timeouts remain unchanged pending our discussion.
+
+
+Q:
+
+› OK, it is a vital dag, as it build data sources for silver and gold. So, according to my observations on kafka, more optimal start would be '1' minute, not '0'. And we should tune-up timeouts for dag, kafka, and dbt tasks.
+
+
+A:
+
+• I’ll trace how a `:01` start affects Kafka, dbt partitions, and downstream sensors, then set the timeouts against the observed run times and the shared hourly deadline.
+
+• The Kafka sensor already rounds its cutoff to the hour, and dbt receives only the date and hour. I’ve updated the five downstream DAGs to target `:01`. I also found a rollout risk in Airflow’s timetable logic, so I’ll simulate the first run after the switch.
+
+• The simulation confirmed that Airflow can schedule the last `:00` partition again at `:01`. Daily sensors also need historical `:00` runs during the transition. I’ll record both issues for rollout. For now, I’m using 35 minutes for the DAG, 10 for Kafka, and 10 per dbt attempt.
+
+• Updated `postgres_history` and all five downstream DAGs.
+
+### New configuration
+
+| Parameter | Previous | New |
+|---|---:|---:|
+| Start minute | `:00` | **`:01`** |
+| DAG timeout | Unset | **35 min** |
+| Kafka sensor timeout | 45 min | **10 min** |
+| dbt execution timeout | Unset | **10 min** |
+| Max active tasks | 16 | 16 |
+| Max active runs | 2 | 2 |
+
+I've chosen these initial timeout values because of the DAG's importance. The 35-minute limit provides almost 11 minutes of headroom over the observed maximum and leaves approximately 24 minutes for downstream processing, assuming an on-time start.
+
+### Downstream dependencies
+
+Extracted `DAG_START_MINUTES` into a shared, import-safe [schedule.py](airflow/dags/batch/imports/postgres_history/schedule.py). Updated all 44 tested downstream sensors accordingly.
+
+Verified that Kafka timestamp boundaries and dbt hourly partitions remain unchanged.
+
+### Rollout considerations
+
+Airflow simulation confirmed two important risks:
+
+- The schedule transition can reprocess the last hourly partition.
+- Daily downstream sensors spanning the transition may wait for historical `:01` runs that do not exist.
+
+Both are recorded in our rollout notes.
+
+**Validation passed** — DAG parsing, serialization, timeout checks, downstream logical dates, midnight partition boundaries and 10 related unit tests.
+
+I'd leave concurrency unchanged until we investigate `postgres_history` ClickHouse memory consumption in more detail.
+
+
+Q:
+
+› I think 40 min for dag, 10 min for kafka timeout, 10 min for dbt -- should be OK
+
+
+A:
+
+• I’ll raise the DAG timeout to 40 minutes, keep both 10-minute limits, and verify the resulting Airflow configuration.
+
+• Updated and verified.
+
+| Timeout | Final value |
+|---|---:|
+| DAG | **40 min** |
+| Kafka sensor | **10 min** |
+| dbt task | **10 min** |
+
+All validation checks passed. Task notes updated.
+
+
+Q:
+
+› Why do we need to extract DAG_START_MINUTES into separate module? Is there top-level dag code rules violations again?
+
+
+A:
+
+• I’ll check what importing `postgres_history.py` actually triggers and compare it with the side effects we saw in `compactions`.
+
+• Yes, we have a similar issue again, although less severe than with `compactions`.
+
+At the bottom of `postgres_history.py`, we have:
+
+```python
+get_postgres_history_dag()
+```
+
+Importing `DAG_START_MINUTES` directly from this module would also:
+
+- Read `config_production.yaml`.
+- Construct the entire DAG with 212 tasks.
+- Register the DAG under the importing module in Airflow.
+
+I verified this experimentally using `entities.py`:
+
+| Import source | DAGs registered | Tasks constructed |
+|---|---|---:|
+| `schedule.py` | `entities` | 5 |
+| `postgres_history.py` | `entities`, `postgres_history` | 217 |
+
+Unlike `compactions`, neither approach triggered S3 calls.
+
+The top-level DAG construction itself is standard Airflow practice. The problem arises when another DAG imports that module.
+
+**I'd keep `schedule.py` separate.** It allows explicit schedule dependencies without unnecessary DAG construction or duplicate registration.
+
+
+Q:
+
+› Got it, valid point. But I think we should apply 'compactions' naming convention here
+
+
+A:
+
+• I’ll align the filenames with `compactions`, update the imports, and verify that Airflow discovers `postgres_history` only from its DAG entry point.
+
+• Applied the `compactions` naming convention.
+
+- [postgres_history.py](airflow/dags/batch/imports/postgres_history/postgres_history.py) — shared schedule, safe to import.
+- [postgres_history_dag.py](airflow/dags/batch/imports/postgres_history/postgres_history_dag.py) — DAG definition and construction.
+
+Updated all downstream imports and explanatory docstrings.
+
+Verified that only `postgres_history_dag.py` registers the DAG. All previous validation checks passed.
+
+
+Q:
+
+› Great! All downstream tasks, they wait on 'check_schema_contract' or 'dbt_run__scd2"?
+
+
+A:
+
+• All downstream sensors wait for **`dbt_run__scd2`**.
+
+```text
+wait_kafka
+    ↓
+dbt_run__raw_history
+    ↓
+dbt_run__scd2 ──────────→ Downstream DAGs
+    ↓
+check_schema_contract
+```
+
+This applies to all five downstream DAGs and all 44 verified sensors.
+
+Consequently, a failed `check_schema_contract` task can fail the `postgres_history` DAG while downstream processing continues successfully.
+
+
+Q:
+
+› Cool! Can we increase max active tasks to 20?
+
+
+A:
+
+• I’ll raise `postgres_history` from 16 to 20 active tasks and verify that the two-run limit, timeouts, and downstream waits stay unchanged.
+
+• Increased `max_active_tasks` from **16 to 20**.
+
+All other parameters remain unchanged. Local validation passed for both configurations and all 44 downstream sensors.
+
+I've also recorded a rollout reminder to monitor ClickHouse memory consumption and MWAA worker queue delays. Production capacity at this concurrency remains unverified.
+
+
+Q:
+
+› Is that dag have high-memory-consumption queries?
+
+
+A:
+
+• Yes. Our earlier ClickHouse investigation identified two particularly interesting queries from `postgres_history`.
+
+| Model | Executions | Avg duration | Peak memory |
+|---|---:|---:|---:|
+| `postgres_history__tribe__scd2` | 1 | 19.16 s | **15.32 GiB** |
+| `postgres_history__game__scd2` | 1 | 4.93 s | **3.10 GiB** |
+
+The `tribe` query alone consumed approximately **55% of the ClickHouse server memory limit** of 27.69 GiB.
+
+However, our previous query grouped results by `normalized_query_hash`, which may differ between dbt invocations because of generated temporary table names. We cannot conclude that these are isolated occurrences.
+
+Before approving the concurrency increase to 20, I'd run one more targeted query.
+
+### Query 10 — PostgreSQL history model resource consumption
+
+```sql
+SELECT
+    splitByString(
+        '__dbt_new_data_',
+        arrayFirst(
+            t -> startsWith(t, 'intermediate.postgres_history__')
+                 AND position(t, '__dbt_new_data_') > 0,
+            tables
+        )
+    )[1] AS model,
+    count() AS executions,
+    round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+    round(max(query_duration_ms) / 1000, 2) AS max_sec,
+    formatReadableSize(avg(memory_usage)) AS avg_memory,
+    formatReadableSize(max(memory_usage)) AS max_memory,
+    formatReadableSize(sum(read_bytes)) AS total_read
+FROM system.query_log
+WHERE event_date >= yesterday()
+    AND query_start_time >= now() - INTERVAL 24 HOUR
+    AND user = 'gameram_dbt'
+    AND type = 'QueryFinish'
+    AND is_initial_query = 1
+    AND query_kind = 'Insert'
+    AND arrayExists(
+        t -> startsWith(t, 'intermediate.postgres_history__')
+             AND position(t, '__dbt_new_data_') > 0,
+        tables
+    )
+GROUP BY model
+ORDER BY max(memory_usage) DESC
+LIMIT 30;
+```
+
+This should help us determine whether high memory consumption is a recurring characteristic of the SCD2 models and whether increasing concurrency is reasonable.
+
+
+Q:
+
+› query result: '''--  ### Query 10 — PostgreSQL history model resource consumption
+--  This should help us determine whether high memory consumption is a recurring characteristic of the SCD2 models and whether increasing concurrency is reasonable.
+
+  SELECT
+      splitByString(
+          '__dbt_new_data_',
+          arrayFirst(
+              t -> startsWith(t, 'intermediate.postgres_history__')
+                   AND position(t, '__dbt_new_data_') > 0,
+              tables
+          )
+      )[1] AS model,
+      count() AS executions,
+      round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+      round(max(query_duration_ms) / 1000, 2) AS max_sec,
+      formatReadableSize(avg(memory_usage)) AS avg_memory,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      formatReadableSize(sum(read_bytes)) AS total_read
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND user = 'gameram_dbt'
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND query_kind = 'Insert'
+      AND arrayExists(
+          t -> startsWith(t, 'intermediate.postgres_history__')
+               AND position(t, '__dbt_new_data_') > 0,
+          tables
+      )
+  GROUP BY model
+  ORDER BY max(memory_usage) DESC
+  LIMIT 30;
+/*
+model                                                           |executions|avg_sec|max_sec|avg_memory|max_memory|total_read|
+----------------------------------------------------------------+----------+-------+-------+----------+----------+----------+
+intermediate.postgres_history__tribe__scd2                      |        48|   4.22|  19.16|467.71 MiB|15.32 GiB |177.58 GiB|
+intermediate.postgres_history__account__scd2                    |        48|  16.62|   53.8|452.77 MiB|1.13 GiB  |550.92 GiB|
+intermediate.postgres_history__post__scd2                       |        48|  11.47|  38.47|221.86 MiB|525.78 MiB|509.55 GiB|
+intermediate.postgres_history__game__scd2                       |        48|   1.03|   4.72|125.27 MiB|279.08 MiB|38.12 GiB |
+intermediate.postgres_history__image_info__scd2                 |        48|   7.61|   23.0|95.73 MiB |207.58 MiB|146.91 GiB|
+intermediate.postgres_history__tribe                            |        48|   2.12|   4.89|12.05 MiB |177.93 MiB|28.62 MiB |
+intermediate.postgres_history__mobile_device_info__scd2         |        48|   4.47|  25.07|72.78 MiB |159.58 MiB|140.71 GiB|
+intermediate.postgres_history__account_subscriptions__scd2      |        48|  11.51|  37.65|63.97 MiB |154.67 MiB|456.79 GiB|
+intermediate.postgres_history__comment__scd2                    |        48|   1.92|    7.4|73.13 MiB |148.46 MiB|56.92 GiB |
+intermediate.postgres_history__account_games__scd2              |        48|    8.3|  31.46|57.96 MiB |136.13 MiB|355.50 GiB|
+intermediate.postgres_history__account_status__scd2             |        48|   2.12|   9.89|61.81 MiB |126.22 MiB|53.63 GiB |
+intermediate.postgres_history__device_languages__scd2           |        48|    2.4|  12.31|58.20 MiB |124.13 MiB|66.77 GiB |
+intermediate.postgres_history__moderation_chat_message__scd2    |        48|   1.49|    7.7|62.96 MiB |123.73 MiB|28.51 GiB |
+intermediate.postgres_history__post_likes__scd2                 |        48|   3.59|  17.92|53.14 MiB |115.16 MiB|130.86 GiB|
+intermediate.postgres_history__account_languages__scd2          |        48|   2.33|  15.08|55.34 MiB |115.01 MiB|55.81 GiB |
+intermediate.postgres_history__udidacc_games__scd2              |        48|   6.42|  27.09|56.97 MiB |113.42 MiB|185.06 GiB|
+intermediate.postgres_history__video_info__scd2                 |        48|   0.68|   3.61|56.43 MiB |112.82 MiB|9.69 GiB  |
+intermediate.postgres_history__account_device__scd2             |        48|   2.06|   9.83|54.24 MiB |112.18 MiB|50.31 GiB |
+intermediate.postgres_history__account_explore_goals_games__scd2|        48|   2.29|  16.45|56.20 MiB |110.55 MiB|53.72 GiB |
+intermediate.postgres_history__play_together_poll__scd2         |        48|   0.32|   1.52|52.28 MiB |108.39 MiB|2.80 GiB  |
+intermediate.postgres_history__account_platforms__scd2          |        48|   0.82|   7.33|52.56 MiB |105.08 MiB|14.23 GiB |
+intermediate.postgres_history__post_image_info__scd2            |        48|   1.53|  12.04|52.47 MiB |104.69 MiB|23.88 GiB |
+intermediate.postgres_history__moderation_chat__scd2            |        48|   0.36|   1.65|53.31 MiB |102.83 MiB|3.80 GiB  |
+intermediate.postgres_history__comment_claimed__scd2            |        48|   0.22|   0.92|47.47 MiB |95.07 MiB |406.73 MiB|
+intermediate.postgres_history__account_explore_goals__scd2      |        48|   3.69|  16.09|46.68 MiB |93.86 MiB |69.81 GiB |
+intermediate.postgres_history__account_claimed__scd2            |        48|    0.3|   1.97|47.20 MiB |92.48 MiB |3.50 GiB  |
+intermediate.postgres_history__account_survey__scd2             |        48|   1.36|   5.94|44.94 MiB |91.15 MiB |55.43 GiB |
+intermediate.postgres_history__comment_likes__scd2              |        48|   0.67|    3.9|44.39 MiB |90.56 MiB |14.07 GiB |
+intermediate.postgres_history__playerid__scd2                   |        48|   0.47|   4.52|45.72 MiB |89.24 MiB |7.96 GiB  |
+intermediate.postgres_history__post_claimed__scd2               |        48|    0.4|   3.01|45.17 MiB |88.58 MiB |4.70 GiB  |
+*/
+'''
+
+
+A:
+
+• I’ll calculate how much the `tribe` spike affected its average and check what these results tell us about the 20-task limit.
+
+• Interesting results. We have **one exceptional memory consumer**, several computationally expensive models, and a relatively lightweight majority.
+
+### 1. Most resource-intensive models
+
+| Model (SCD2) | Avg memory | Peak memory | Max duration | Daily reads |
+|---|---:|---:|---:|---:|
+| `tribe` | 467.71 MiB | **15.32 GiB** | 19.16 s | 177.58 GiB |
+| `account` | 452.77 MiB | 1.13 GiB | 53.80 s | 550.92 GiB |
+| `post` | 221.86 MiB | 525.78 MiB | 38.47 s | 509.55 GiB |
+| `game` | 125.27 MiB | 279.08 MiB | 4.72 s | 38.12 GiB |
+| `image_info` | 95.73 MiB | 207.58 MiB | 23.00 s | 146.91 GiB |
+| `account_subscriptions` | 63.97 MiB | 154.67 MiB | 37.65 s | 456.79 GiB |
+
+### 2. The `tribe` anomaly
+
+We can calculate the average memory consumption excluding its largest query:
+
+- Average across 48 queries — 467.71 MiB.
+- Maximum — 15.32 GiB.
+- Average across the remaining 47 queries — **143.88 MiB**.
+
+This confirms that the 15.32 GiB consumption was exceptional within this sample. Its cause and recurrence over longer periods remain unknown.
+
+### 3. Is concurrency of 20 reasonable?
+
+The sum of the 20 largest distinct model memory peaks is approximately **19.33 GiB**, including the `tribe` anomaly. The other 19 account for just 4.01 GiB.
+
+This is an illustrative scenario. Other DAGs, background operations, backfills and queries outside our sample can consume additional memory.
+
+I would keep `max_active_tasks=20` as a monitored rollout. The ClickHouse CPU and read workload also deserve attention, given the substantial data volumes processed by SCD2 models.
+
+### 4. Future optimization candidates
+
+I've recorded these findings in our task notes. For the separate optimization task, I would prioritize:
+
+1. Investigating the `tribe` memory anomaly.
+2. Reducing the volume of data repeatedly read by SCD2 models, particularly `account`, `post`, `account_subscriptions` and `account_games`.
+
+**My recommendation is to retain the current configuration**, with explicit monitoring of ClickHouse memory failures and DAG execution durations after deployment.
+
+
+Q:
+
+› OK, I agree.
+
+
+A:
+
+• Agreed. `postgres_history` configuration is finalized.
+
+- Schedule — `:01` UTC
+- Max active tasks — 20
+- Max active runs — 2
+- DAG timeout — 40 minutes
+- Kafka timeout — 10 minutes
+- dbt timeout — 10 minutes
+
+Rollout considerations and future optimization proposals are recorded. Ready for your commit.
+
+
+Q:
+
+› Not yet. What number of attempts (retries) we have here for dbt tasks?
+
+
+A:
+
+• Both dbt tasks (`dbt_run__raw_history` and `dbt_run__scd2`) inherit `retries=3` from [get_dbt_run_task](airflow/dags/extentions/dbt/operators.py).
+
+That means **4 attempts in total** per task, each with a 10-minute execution timeout.
+
+With retry delays, this can exceed our 40-minute DAG timeout.
+
+
+Q:
+
+› OK, got it. If some query will fail (e.g. with memory problems) it will be retried. Good enough, isn't it?
+
+
+A:
+
+• Yes, I think it's good enough.
+
+A transient ClickHouse memory failure can be resolved naturally by retrying after competing queries have finished.
+
+The current configuration provides:
+- **3 retries** per dbt task.
+- **10-minute timeout** per attempt.
+- **40-minute DAG timeout** as an overall safeguard.
+
+Some retries may never execute if the DAG timeout is reached, which is acceptable given our hourly processing window.
+
+I'd keep the current retry configuration and monitor recurring memory failures after rollout.
+
+
+Q:
+
+› Lets change start time to '0', I check again and I don't see benefits of setting it to '1'.
+
+
+A:
+
+• I’ll move `postgres_history` back to `:00`, verify that all five downstream DAGs follow it, and remove the rollout warnings specific to the `:01` shift.
+
+• Restored `postgres_history` to **`:00` UTC**.
+
+All 44 downstream sensors automatically follow the shared schedule. Validation passed, and the schedule transition risks have been removed from the rollout notes.
+
+Timeouts, concurrency and retries remain unchanged.
+
+
+Q:
+
+› One other thing before review: would this dag benefit from batching dbt models execution?
+
+
+A:
+
+• I’ll check how the raw history and SCD2 models depend on each other and what batching would mean for retries and downstream waits.
+
+• Yes! I think `postgres_history` is an excellent candidate for batching, particularly because each table has two sequential dbt tasks with identical input parameters.
+
+### Proposed optimization
+
+**Current:**
+```text
+wait_kafka
+    ↓
+dbt_run__raw_history
+    ↓
+dbt_run__scd2
+    ↓
+check_schema_contract
+```
+
+**Proposed:**
+```text
+wait_kafka
+    ↓
+dbt_run__history_and_scd2
+    ↓
+check_schema_contract
+```
+
+For example:
+
+```bash
+dbt run --select postgres_history__account postgres_history__account__scd2
+```
+
+I checked the dbt implementation. The SCD2 generation macro uses `ref()` to reference its corresponding raw history model, allowing dbt to determine execution order automatically. The local manifest confirms this dependency for 41 of the 54 model pairs. The remaining 13 require verification after model generation.
+
+### Expected benefits
+
+| Metric | Current | Proposed | Reduction |
+|---|---:|---:|---:|
+| Kafka sensors | 54 | 54 | — |
+| dbt tasks | 108 | 54 | 50% |
+| Schema checks | 54 | 54 | — |
+| Total tasks | 216 | 162 | 25% |
+| Daily dbt invocations | 2,592 | 1,296 | 50% |
+
+That's **1,296 fewer dbt startups per day**, excluding retries.
+
+### Trade-offs
+
+- A failed SCD2 model would cause raw history to be reprocessed on retry.
+- The combined execution timeout needs reconsideration.
+- `depends_on_past` would apply to the entire pair, potentially reducing backfill parallelism.
+- We should preserve the existing `dbt_run__scd2` task ID for downstream compatibility.
+
+I'd prioritize this optimization because the models already share a Kafka dependency, execution order and hourly partition parameters. Actual execution-time savings would need benchmarking.
+
+I've recorded this explicitly as **OPT-10 — One dbt invocation per PostgreSQL history table**, for our separate optimization task. No code changes.
+
+
+Q:
+
+› Good catch, thanks! And after that we could batch some more, probably, combining different 'tables' into one dbt run?
+
+
+A:
+
+• I’ll check how batching across tables would affect Kafka readiness, retries, and downstream sensors, and record it as a follow-up to OPT-10.
+
+• Exactly! We could approach this optimization in two stages.
+
+### Stage 1 — Batch models per table (OPT-10)
+
+One dbt invocation executes both raw history and SCD2 models for a single table.
+
+### Stage 2 — Batch multiple tables (OPT-11)
+
+One dbt invocation executes both models for several tables, for example:
+
+```bash
+dbt run --select \
+    postgres_history__account_status \
+    postgres_history__account_status__scd2 \
+    postgres_history__account_types \
+    postgres_history__account_types__scd2 \
+    --threads 1
+```
+
+### Potential reduction
+
+Assuming 54 tables and retaining individual Kafka sensors and schema checks:
+
+| Configuration | dbt invocations | Total tasks |
+|---|---:|---:|
+| Current | 108 | 216 |
+| One table per batch | 54 | 162 |
+| Two tables per batch | 27 | 135 |
+| Three tables per batch | 18 | 126 |
+| Six tables per batch | 9 | 117 |
+
+### How I would group tables
+
+- Similar Kafka replication delays.
+- Similar execution durations.
+- Low memory consumption.
+- Similar downstream dependencies.
+- Low failure rates.
+
+I'd initially keep heavyweight models such as `tribe`, `account` and `post` separate, along with tables critical to hourly downstream processing.
+
+The main disadvantage is that one delayed Kafka topic or failed model could affect the entire batch. Existing downstream sensors waiting for individual SCD2 tasks would also require consideration.
+
+**Recorded as OPT-11 — Multi-table dbt batching**, to be evaluated after OPT-10 in our separate optimization task. No implementation in the current scope.
+
+
+Q:
+
+› Great! We will use those optimisation proposals when we will be working on optimisation task, not now.
+
+
+A:
+
+• Agreed. OPT-09, OPT-10 and OPT-11 are recorded for the future optimization task.
+
+We'll keep the current scope focused on scheduling, concurrency, timeouts and `prep` refactoring. No dbt batching changes will be introduced.
+
+
+Q:
+
+› Good. Changes approved and commited.
+
+
+A:
+
+• I’ll verify the commit, update the task notes, and check which Bronze DAG comes next.
+
+• Confirmed commit `9d770e77`. Working tree is clean, and task notes are updated.
+
+**Bronze progress — 3 of 7 completed.**
+
+Next up: `clickhouse__kafka_staging`, currently scheduled at **03:00 UTC**.
+
+
+Q:
+
+› OK, this will have to wait until tomorrow. Before I go: basically, for this three bronze dags the main limit is max number of concurrent tasks in airflow? If we update MWAA to, say, 20 workers, we could expect that dags finish earlier?
+
+
+A:
+
+• I’ll check the MWAA scaling limits and compare them with the three DAGs’ concurrency settings so we can separate potential speedups from what the measurements already show.
+
+• Yes, I suspect **MWAA worker capacity is one of our main bottlenecks**, especially during the first 20 minutes of every hour. Increasing the maximum worker count to 20 could improve execution times considerably, although we need measurements to confirm that.
+
+### 1. Current demand
+
+| DAG | Tasks | Max active tasks | Mean duration |
+|---|---:|---:|---:|
+| `compactions` | 185 | 20 | 09:21 |
+| `events__hourly` | 56 | 20 | 12:34 |
+| `postgres_history` | 216 | 20 | 20:05 |
+| **Total** | **457** | **60** | |
+
+All three DAGs start within the first minute of every hour.
+
+### 2. Current MWAA capacity
+
+With `celery.worker_autoscale = 3,2`:
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Maximum workers | 10 | 20 |
+| Maximum tasks per worker | 3 | 3 |
+| **Maximum worker capacity** | **30** | **60** |
+| Combined Bronze concurrency limits | 60 | 60 |
+
+Currently, these three DAGs alone could theoretically demand twice our maximum worker capacity. Meanwhile, other DAGs also need workers.
+
+### 3. Would every DAG benefit equally?
+
+| DAG | Expected benefit | Other potential bottlenecks |
+|---|---|---|
+| `compactions` | Moderate | Kafka replication, EMR capacity |
+| `events__hourly` | Potentially high | Kafka replication, dbt initialization |
+| `postgres_history` | Potentially high | ClickHouse CPU, memory and disk throughput |
+
+Our Airflow pools would still impose their individual 30-slot limits.
+
+### 4. One important consideration
+
+MWAA scales workers dynamically based on running and queued tasks. Increasing the maximum worker count doesn't guarantee immediate availability of those workers. [AWS MWAA autoscaling documentation](https://docs.aws.amazon.com/mwaa/latest/userguide/mwaa-autoscaling.html)
+
+Since we have a predictable hourly workload, increasing the **minimum** worker count might also improve execution times by reducing scaling delays.
+
+### 5. My recommendation
+
+Before changing infrastructure, let's investigate these CloudWatch metrics over a representative 24-hour period:
+
+- `RunningTasks`
+- `QueuedTasks`
+- Actual worker count
+- Worker CPU and memory utilization
+- Scheduler CPU utilization
+
+If we consistently see 30 running tasks alongside a substantial queue, we'll have strong evidence supporting the increase.
+
+**I would consider 20 maximum workers a reasonable candidate for an experiment.** However, I'd first establish our baseline after deploying the current scheduling changes, so we can independently measure the benefit of each improvement.
+
+This is worth investigating as a separate infrastructure optimization.
+
+
+Q:
+
+› Agree, make a note about separate infra optimization, please
+
+
+A:
+
+• I’ll add a separate MWAA optimization proposal to the task notes, including what to measure before testing a higher worker limit.
+
+• Recorded as **OPT-12 — Separate infrastructure optimization for MWAA worker capacity**.
+
+The proposal includes:
+
+- Collecting a 24-hour baseline after schedule changes are deployed.
+- Identifying worker capacity and autoscaling bottlenecks.
+- Evaluating an increase from 10 to 20 maximum workers.
+- Evaluating minimum worker count separately.
+- Measuring performance improvements, resource utilization and costs.
+
+Explicitly outside the current task's scope.
+
+
+Q:
+
+› Perfect! Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to export today’s conversation and verify the saved file.
