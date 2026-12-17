@@ -4404,9 +4404,1502 @@ Explicitly outside the current task's scope.
 
 Q:
 
-› Perfect! Export today’s session, please
+› Perfect!
 
 
 A:
 
 • I’ll use the export-session-dialog skill to export today’s conversation and verify the saved file.
+
+## 2026-12-17 airflow schedule
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the branch and task notes to confirm where we left off and what’s next.
+
+• Hi! Welcome back.
+
+We're working on **MLDE-183 — Airflow schedule balancing**.
+
+### Current progress
+
+| Layer | Completed | Total |
+|---|---:|---:|
+| Infrastructure | 6 | 6 |
+| Bronze | 3 | 7 |
+| Silver | 0 | 5 |
+| Gold | 0 | 17 |
+
+Yesterday we finished `postgres_history`. All changes are committed, and the working tree is clean.
+
+### Completed Bronze DAGs
+
+| DAG | Start | Max tasks | DAG timeout |
+|---|---|---:|---:|
+| `compactions` | :01 | 20 | 30 min |
+| `events__hourly` | :00 | 20 | 30 min |
+| `postgres_history` | :00 | 20 | 40 min |
+
+We also recorded separate optimization proposals for dbt batching and MWAA worker capacity.
+
+### Remaining Bronze DAGs
+
+1. **`clickhouse__kafka_staging`** — 03:00 UTC
+2. `entities__dbt_daily` — 03:00 UTC
+3. `adjoe_reports__daily` — 06:00 UTC
+4. `users_moderation_candidates` — every 7 minutes
+
+We're ready to continue with **`clickhouse__kafka_staging`**. As usual, I'll need its task count and run duration statistics.
+
+
+Q:
+
+› Yes, exactly. Before we start with clickhouse__kafka_staging, I was thinking that the first three bronze dags all wait on kafka topics, right? In that case, wouldn't it be more effective if we use 'dataset' conception for kafka topics? I'm not really familiar with this concept, but I think it worth considering?
+
+
+A:
+
+• I’ll check what each DAG actually waits for and how Airflow Datasets would handle our hourly partitions, late topics, and backfills.
+
+• Yes! I think this is definitely worth considering, particularly because I found some duplication between our Bronze DAGs.
+
+## 1. What are Airflow Datasets?
+
+A Dataset is a logical representation of a data resource. It allows Airflow to schedule DAGs based on data availability.
+
+Traditionally, we have:
+
+```text
+Scheduled DAG
+    ↓
+Wait for data
+    ↓
+Process data
+```
+
+With Datasets, we could have:
+
+```text
+Data producer
+    ↓
+Dataset updated
+    ↓
+Consumer DAG triggered
+    ↓
+Process data
+```
+
+Multiple DAGs can subscribe to the same Dataset.
+
+A simplified example:
+
+```python
+chat_messages = Dataset("kafka://chat-message-event")
+```
+
+A producer task declares:
+
+```python
+outlets=[chat_messages]
+```
+
+And a consumer DAG declares:
+
+```python
+@dag(
+    schedule=[chat_messages],
+    ...
+)
+```
+
+When the producer task succeeds, Airflow records a Dataset update and schedules the consumer.
+
+This functionality is available in our Airflow 2.10.3. [Airflow Datasets documentation](https://airflow.apache.org/docs/apache-airflow/2.10.3/authoring-and-scheduling/datasets.html)
+
+## 2. Our current situation
+
+I checked all three DAGs and their configurations.
+
+| DAG | Kafka sensors | Consumer group |
+|---|---:|---|
+| `compactions` | 37 | `connect-kafkaToS3` |
+| `events__hourly` | 27 | `connect-kafkaToS3` |
+| `postgres_history` | 54 | `connect-CDCS3SinkConnectorProduction` |
+| **Total** | **118** | |
+
+Interestingly, **20 Kafka topics are shared between `compactions` and `events__hourly`**, according to our repository configuration. They even use the same Kafka brokers and consumer group.
+
+For example, currently:
+
+```text
+Kafka: chat-message-event
+    │
+    ├── KafkaSensor → compactions → Spark
+    │
+    └── KafkaSensor → events__hourly → dbt
+```
+
+We independently check the same readiness condition twice.
+
+Conceptually, we could instead have:
+
+```text
+Kafka: chat-message-event
+    │
+    └── Shared readiness check
+            │
+            ▼
+       Dataset updated
+            │
+            ├── compactions → Spark
+            │
+            └── events__hourly → dbt
+```
+
+## 3. There are several complications
+
+### Dataset readiness
+
+Our custom `KafkaTimestampSensor` does something quite sophisticated. It checks whether the Kafka Connect consumer group has committed offsets through the required hourly boundary for every partition.
+
+Airflow Datasets cannot perform this check themselves. We would still need a producer responsible for determining readiness.
+
+Ideally, our Dataset would represent **an exported hourly partition in S3**, because that is what our processing jobs actually consume.
+
+### Hourly partitioning
+
+Our existing convention requires processing a specific partition:
+
+```text
+dt=2026-12-17/hour=10
+```
+
+Dataset scheduling does not automatically guarantee one DAG run per hourly partition. Multiple updates can be consolidated into a single run.
+
+We would need explicit handling of:
+
+- Partition identification.
+- Late data.
+- Empty partitions.
+- Missed hours.
+- Backfills.
+- Duplicate notifications.
+
+### DAG-level scheduling
+
+Datasets trigger entire DAGs. Our current sensors release individual processing branches independently.
+
+For example, if 26 of 27 event topics are ready, we can already process those 26. A DAG requiring updates from all 27 Datasets would have to wait for the slowest topic.
+
+We could lose valuable parallelism.
+
+### Worker utilization
+
+Our Kafka sensors already use:
+
+```python
+mode="reschedule"
+poke_interval=120
+```
+
+They release worker slots between checks. Consequently, the potential savings would primarily come from reducing repeated checks, scheduling overhead and readiness detection latency. [Airflow sensor documentation](https://airflow.apache.org/docs/apache-airflow/2.10.3/core-concepts/sensors.html)
+
+## 4. Potential optimization approaches
+
+| Approach | Potential benefit | Complexity |
+|---|---|---|
+| Shared Kafka readiness checks | Eliminate duplicate checks | Medium |
+| Deferrable Kafka sensors | Reduce worker and scheduling overhead | Medium |
+| Airflow Datasets | Event-driven orchestration | High |
+| Producer-generated hourly completion markers | Avoid repeated Kafka offset queries | High |
+| External readiness service publishing Dataset events | Centralized, reusable readiness detection | High |
+
+## 5. My recommendation
+
+I would investigate this as a separate architectural optimization. The most promising starting point is **sharing hourly data readiness information across DAGs** while preserving independent processing of each topic.
+
+Airflow Datasets could be part of that solution, although I would avoid replacing our existing hourly scheduling with Dataset scheduling until we have addressed the partitioning and backfill requirements.
+
+I've recorded this as **OPT-13 — Evaluate shared Kafka sink readiness for hourly Bronze DAGs**.
+
+No implementation changes in our current task.
+
+
+Q:
+
+› Interesting, sure worth considering, but later in dedicated task, not now. You documented potential optimization approaches, with motivation and possible problems?
+
+
+A:
+
+• OPT-13 has the motivation and main risks, but it doesn’t list all five approaches. I’ll expand it with the trade-offs and what to measure in the dedicated task.
+
+• Yes. I've expanded **OPT-13** in our [task notes](.local/MLDE-183-airflow-schedule.md) to include:
+
+- **Motivation** — 118 hourly Kafka sensors, including 20 potentially duplicated readiness checks.
+- **Five optimization approaches** — expected benefits, implementation considerations and potential problems for each.
+- **Correctness requirements** — hourly partitioning, independent topic processing, late data, retries and backfills.
+- **Evaluation plan** — baseline measurements, pilot implementation and validation scenarios.
+- **References** — Airflow documentation and our existing Kafka sensor implementation.
+
+Explicitly deferred to a dedicated optimization task. No code changes.
+
+
+Q:
+
+› Great, thanks!
+
+
+A:
+
+• You're welcome! Ready to continue with `clickhouse__kafka_staging` whenever you are.
+
+
+Q:
+
+› DAG clickhouse__kafka_staging details: 2 tasks, '''
+Max Run Duration	00:05:54
+Mean Run Duration	00:03:19
+Min Run Duration	00:01:37
+'''
+
+
+A:
+
+• I’ll record the run times, check what the two models process and who depends on them, then apply `prep` while keeping the current schedule and limits.
+
+• Both models read S3 output from `compactions`, but the DAG has no sensor checking that those files are ready. I’ll document that dependency and keep the Bronze tag under our explicit-wait rule. I’ll also preserve your local change that builds both tasks from a model list.
+
+• ## `clickhouse__kafka_staging` — Bronze
+
+Statistics recorded and `prep` applied, preserving your model-list refactoring.
+
+### Current configuration
+
+| Parameter | Value |
+|---|---:|
+| Tasks | 2 |
+| Schedule | 03:00 UTC daily |
+| Max active tasks | 6 |
+| Max active runs | 3 |
+| DAG timeout | Unset |
+| dbt retries | 3 |
+| Min duration | 00:01:37 |
+| Mean duration | 00:03:19 |
+| Max duration | 00:05:54 |
+
+### Dependencies
+
+Both tasks are independent dbt models:
+
+- `stg_s3_kafka__post_seen_queue`
+- `events__moderation_events`
+
+**Interesting finding:** both models consume S3 Parquet files produced by `compactions`, although there are no explicit Airflow dependencies.
+
+Technically, this is an implicit Silver-layer dependency. I've retained the Bronze classification according to our existing convention.
+
+No explicit downstream DAG dependencies were found.
+
+### My recommendations
+
+- Move execution into our **05:00–10:00 UTC** low-activity window.
+- Set DAG timeout to **15 minutes**.
+- Set dbt execution timeout to **10 minutes**.
+- Preserve existing concurrency settings for backfills.
+
+All local validation checks passed. Schedule and timeouts remain unchanged pending your decision.
+
+
+Q:
+
+› I agree with your recommendations, but first we need to dig a little deeper: we need evidence that both dbt models read 'compactions' output, and we need to find consumers for both dbt models.
+
+
+A:
+
+• I’ll trace each model from the `compactions` output path through the dbt macros to its ClickHouse table, then search for consumers by model name and physical table name. I’ll leave the schedule and timeouts unchanged during the investigation.
+
+• I traced both inputs to the same S3 prefixes that `compactions` writes. Across seven repositories, the only direct name matches were the Airflow producer and dbt documentation. I’ll check the dbt dependency graph next and prepare a read-only ClickHouse query for consumers outside Git, such as dashboards.
+
+• I've investigated both models across the Airflow, ETL and DWH repositories. We have convincing evidence of their upstream dependencies and an interesting finding regarding consumers.
+
+## 1. Evidence of dependency on `compactions`
+
+### Producer side
+
+The [compaction_dag.py](airflow/dags/batch/imports/compaction_dag.py#L123) DAG executes the Spark job [S3ToParquet.scala](etl/src/main/scala/com/gameram/batch/extract/S3ToParquet.scala#L35), which writes hourly partitioned Parquet files.
+
+The [s3ToParquet.yaml](configs/etl/batch/s3ToParquet.yaml) configuration explicitly defines both destinations:
+
+| Topic | Output path |
+|---|---|
+| `post-seen-queue` | `s3://gameram-data/parquet/post-seen-queue/` |
+| `moderation-events` | `s3://gameram-data/parquet/moderation-events/` |
+
+### Consumer side — `stg_s3_kafka__post_seen_queue`
+
+In the `gameram-dwh/gameram_dbt` repository:
+
+`models/staging/s3/kafka/stg_s3_kafka__post_seen_queue.sql`, line 28:
+
+```sql
+from {{ kafka_compaction__post_seen_queue(var('date')) }}
+```
+
+The corresponding macro calls:
+
+```sql
+{{ get_kafka_compaction_path('post-seen-queue', date, hour) }}
+```
+
+Which resolves to:
+
+```text
+s3://gameram-data/parquet/post-seen-queue/dt=YYYY-MM-DD/hour=*/*.parquet
+```
+
+**Dependency confirmed.**
+
+Interestingly, the model's own SQL comment identifies it as a legacy ingestion model intended for replacement.
+
+### Consumer side — `events__moderation_events`
+
+`models/marts/analytics/moderation/events__moderation_events.sql`, lines 29–31:
+
+```sql
+from {{ ref('s3_kafka_compaction__moderation_events') }}
+
+where dt = query_date
+```
+
+The referenced reader model calls:
+
+```sql
+from {{ kafka_compaction__moderation_events() }}
+```
+
+Its macro resolves to:
+
+```text
+s3://gameram-data/parquet/moderation-events/dt=*/hour=*/*.parquet
+```
+
+The consuming model filters by the requested date.
+
+**Dependency confirmed.**
+
+### Complete lineage
+
+```text
+compactions
+    │
+    ├── post-seen-queue → S3 Parquet
+    │                         ↓
+    │              stg_s3_kafka__post_seen_queue
+    │
+    └── moderation-events → S3 Parquet
+                              ↓
+                s3_kafka_compaction__moderation_events
+                              ↓
+                    events__moderation_events
+```
+
+Consequently, I would reconsider our classification. From the data-flow perspective, **`clickhouse__kafka_staging` belongs to Silver**, despite having no explicit Airflow sensors.
+
+## 2. Downstream consumers
+
+I regenerated the CDC models in a temporary project copy and performed a fresh `dbt parse`, producing a manifest containing 836 nodes.
+
+| Physical ClickHouse table | dbt downstream models | Airflow downstream waits |
+|---|---:|---:|
+| `s3_kafka.stg_s3_kafka__post_seen_queue` | 0 | 0 |
+| `analytics.events__moderation_events` | 0 | 0 |
+
+I also searched all seven available Git repositories, including `analytics`, `back`, `data`, `gameram-dwh` and `gameram-data-deployments`.
+
+**No direct consumers found in repository source code.** The only additional matches were documentation references.
+
+However, we still need to investigate:
+
+- Superset dashboards and datasets.
+- Analysts' queries.
+- External applications.
+- ClickHouse views and materialized views.
+
+## 3. Production ClickHouse investigation
+
+Let's check actual usage over the last 30 days, subject to query log retention.
+
+### Query 11 — Actual table consumers
+
+```sql
+SELECT
+    table_name,
+    user,
+    client_name,
+    query_kind,
+    count() AS executions,
+    min(event_time) AS first_seen,
+    max(event_time) AS last_seen,
+    formatReadableSize(sum(read_bytes)) AS total_read
+FROM system.query_log
+ARRAY JOIN tables AS table_name
+WHERE event_date >= today() - 30
+    AND type = 'QueryFinish'
+    AND is_initial_query = 1
+    AND table_name IN (
+        's3_kafka.stg_s3_kafka__post_seen_queue',
+        'analytics.events__moderation_events'
+    )
+GROUP BY
+    table_name,
+    user,
+    client_name,
+    query_kind
+ORDER BY
+    table_name,
+    executions DESC;
+```
+
+This includes the producer's own queries, which we'll distinguish from consumers. [ClickHouse query log documentation](https://clickhouse.com/docs/operations/system-tables/query_log)
+
+### Query 12 — Dependent ClickHouse views
+
+```sql
+SELECT
+    database,
+    name,
+    engine,
+    as_select
+FROM system.tables
+WHERE engine IN (
+    'View',
+    'MaterializedView',
+    'LiveView',
+    'WindowView'
+)
+AND (
+    positionCaseInsensitive(
+        as_select,
+        'stg_s3_kafka__post_seen_queue'
+    ) > 0
+    OR positionCaseInsensitive(
+        as_select,
+        'events__moderation_events'
+    ) > 0
+)
+ORDER BY database, name;
+```
+
+[ClickHouse system.tables documentation](https://clickhouse.com/docs/operations/system-tables/tables)
+
+## 4. Preliminary conclusion
+
+We may have encountered a DAG whose outputs are no longer actively consumed. The legacy comment in the first model makes this possibility particularly interesting.
+
+Let's establish actual consumption before deciding on scheduling, classification or additional dependencies.
+
+I've recorded the investigation in **VAL-24**. No further code changes.
+
+
+Q:
+
+› Yes, interesting. I think possible consumers are using Superset. Query results: '''
+--  ### Query 10 — PostgreSQL history model resource consumption
+--  This should help us determine whether high memory consumption is a recurring characteristic of the SCD2 models and whether increasing concurrency is reasonable.
+
+  SELECT
+      splitByString(
+          '__dbt_new_data_',
+          arrayFirst(
+              t -> startsWith(t, 'intermediate.postgres_history__')
+                   AND position(t, '__dbt_new_data_') > 0,
+              tables
+          )
+      )[1] AS model,
+      count() AS executions,
+      round(avg(query_duration_ms) / 1000, 2) AS avg_sec,
+      round(max(query_duration_ms) / 1000, 2) AS max_sec,
+      formatReadableSize(avg(memory_usage)) AS avg_memory,
+      formatReadableSize(max(memory_usage)) AS max_memory,
+      formatReadableSize(sum(read_bytes)) AS total_read
+  FROM system.query_log
+  WHERE event_date >= yesterday()
+      AND query_start_time >= now() - INTERVAL 24 HOUR
+      AND user = 'gameram_dbt'
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND query_kind = 'Insert'
+      AND arrayExists(
+          t -> startsWith(t, 'intermediate.postgres_history__')
+               AND position(t, '__dbt_new_data_') > 0,
+          tables
+      )
+  GROUP BY model
+  ORDER BY max(memory_usage) DESC
+  LIMIT 30;
+/*
+model                                                           |executions|avg_sec|max_sec|avg_memory|max_memory|total_read|
+----------------------------------------------------------------+----------+-------+-------+----------+----------+----------+
+intermediate.postgres_history__tribe__scd2                      |        48|   4.22|  19.16|467.71 MiB|15.32 GiB |177.58 GiB|
+intermediate.postgres_history__account__scd2                    |        48|  16.62|   53.8|452.77 MiB|1.13 GiB  |550.92 GiB|
+intermediate.postgres_history__post__scd2                       |        48|  11.47|  38.47|221.86 MiB|525.78 MiB|509.55 GiB|
+intermediate.postgres_history__game__scd2                       |        48|   1.03|   4.72|125.27 MiB|279.08 MiB|38.12 GiB |
+intermediate.postgres_history__image_info__scd2                 |        48|   7.61|   23.0|95.73 MiB |207.58 MiB|146.91 GiB|
+intermediate.postgres_history__tribe                            |        48|   2.12|   4.89|12.05 MiB |177.93 MiB|28.62 MiB |
+intermediate.postgres_history__mobile_device_info__scd2         |        48|   4.47|  25.07|72.78 MiB |159.58 MiB|140.71 GiB|
+intermediate.postgres_history__account_subscriptions__scd2      |        48|  11.51|  37.65|63.97 MiB |154.67 MiB|456.79 GiB|
+intermediate.postgres_history__comment__scd2                    |        48|   1.92|    7.4|73.13 MiB |148.46 MiB|56.92 GiB |
+intermediate.postgres_history__account_games__scd2              |        48|    8.3|  31.46|57.96 MiB |136.13 MiB|355.50 GiB|
+intermediate.postgres_history__account_status__scd2             |        48|   2.12|   9.89|61.81 MiB |126.22 MiB|53.63 GiB |
+intermediate.postgres_history__device_languages__scd2           |        48|    2.4|  12.31|58.20 MiB |124.13 MiB|66.77 GiB |
+intermediate.postgres_history__moderation_chat_message__scd2    |        48|   1.49|    7.7|62.96 MiB |123.73 MiB|28.51 GiB |
+intermediate.postgres_history__post_likes__scd2                 |        48|   3.59|  17.92|53.14 MiB |115.16 MiB|130.86 GiB|
+intermediate.postgres_history__account_languages__scd2          |        48|   2.33|  15.08|55.34 MiB |115.01 MiB|55.81 GiB |
+intermediate.postgres_history__udidacc_games__scd2              |        48|   6.42|  27.09|56.97 MiB |113.42 MiB|185.06 GiB|
+intermediate.postgres_history__video_info__scd2                 |        48|   0.68|   3.61|56.43 MiB |112.82 MiB|9.69 GiB  |
+intermediate.postgres_history__account_device__scd2             |        48|   2.06|   9.83|54.24 MiB |112.18 MiB|50.31 GiB |
+intermediate.postgres_history__account_explore_goals_games__scd2|        48|   2.29|  16.45|56.20 MiB |110.55 MiB|53.72 GiB |
+intermediate.postgres_history__play_together_poll__scd2         |        48|   0.32|   1.52|52.28 MiB |108.39 MiB|2.80 GiB  |
+intermediate.postgres_history__account_platforms__scd2          |        48|   0.82|   7.33|52.56 MiB |105.08 MiB|14.23 GiB |
+intermediate.postgres_history__post_image_info__scd2            |        48|   1.53|  12.04|52.47 MiB |104.69 MiB|23.88 GiB |
+intermediate.postgres_history__moderation_chat__scd2            |        48|   0.36|   1.65|53.31 MiB |102.83 MiB|3.80 GiB  |
+intermediate.postgres_history__comment_claimed__scd2            |        48|   0.22|   0.92|47.47 MiB |95.07 MiB |406.73 MiB|
+intermediate.postgres_history__account_explore_goals__scd2      |        48|   3.69|  16.09|46.68 MiB |93.86 MiB |69.81 GiB |
+intermediate.postgres_history__account_claimed__scd2            |        48|    0.3|   1.97|47.20 MiB |92.48 MiB |3.50 GiB  |
+intermediate.postgres_history__account_survey__scd2             |        48|   1.36|   5.94|44.94 MiB |91.15 MiB |55.43 GiB |
+intermediate.postgres_history__comment_likes__scd2              |        48|   0.67|    3.9|44.39 MiB |90.56 MiB |14.07 GiB |
+intermediate.postgres_history__playerid__scd2                   |        48|   0.47|   4.52|45.72 MiB |89.24 MiB |7.96 GiB  |
+intermediate.postgres_history__post_claimed__scd2               |        48|    0.4|   3.01|45.17 MiB |88.58 MiB |4.70 GiB  |
+*/
+
+
+
+
+
+--### Query 11 — Actual table consumers
+--  This includes the producer's own queries, which we'll distinguish from consumers.
+  SELECT
+      table_name,
+      user,
+      client_name,
+      query_kind,
+      count() AS executions,
+      min(event_time) AS first_seen,
+      max(event_time) AS last_seen,
+      formatReadableSize(sum(read_bytes)) AS total_read
+  FROM system.query_log
+  ARRAY JOIN tables AS table_name
+  WHERE event_date >= today() - 30
+      AND type = 'QueryFinish'
+      AND is_initial_query = 1
+      AND table_name IN (
+          's3_kafka.stg_s3_kafka__post_seen_queue',
+          'analytics.events__moderation_events'
+      )
+  GROUP BY
+      table_name,
+      user,
+      client_name,
+      query_kind
+  ORDER BY
+      table_name,
+      executions DESC;
+/*
+table_name                            |user       |client_name                                                                 |query_kind|executions|first_seen         |last_seen          |total_read|
+--------------------------------------+-----------+----------------------------------------------------------------------------+----------+----------+-------------------+-------------------+----------+
+analytics.events__moderation_events   |gameram_dbt|ClickHouse dbt-adapters/1.16.7 dbt-clickhouse/1.9.6 clickhouse-driver/0.2.11|Insert    |        31|2026-11-17 03:02:29|2026-12-17 03:01:23|1.10 MiB  |
+analytics.events__moderation_events   |gameram_dbt|ClickHouse dbt-adapters/1.16.7 dbt-clickhouse/1.9.6 clickhouse-driver/0.2.11|Delete    |        31|2026-11-17 03:02:29|2026-12-17 03:01:23|0.00 B    |
+s3_kafka.stg_s3_kafka__post_seen_queue|gameram_dbt|ClickHouse dbt-adapters/1.16.7 dbt-clickhouse/1.9.6 clickhouse-driver/0.2.11|Delete    |        31|2026-11-17 03:01:39|2026-12-17 03:02:52|0.00 B    |
+s3_kafka.stg_s3_kafka__post_seen_queue|gameram_dbt|ClickHouse dbt-adapters/1.16.7 dbt-clickhouse/1.9.6 clickhouse-driver/0.2.11|Insert    |        31|2026-11-17 03:01:39|2026-12-17 03:02:53|1.68 GiB  |
+*/
+
+
+
+--  ### Query 12 — Dependent ClickHouse views
+  SELECT
+      database,
+      name,
+      engine,
+      as_select
+  FROM system.tables
+  WHERE engine IN (
+      'View',
+      'MaterializedView',
+      'LiveView',
+      'WindowView'
+  )
+  AND (
+      positionCaseInsensitive(
+          as_select,
+          'stg_s3_kafka__post_seen_queue'
+      ) > 0
+      OR positionCaseInsensitive(
+          as_select,
+          'events__moderation_events'
+      ) > 0
+  )
+  ORDER BY database, name;
+ /*
+database|name|engine|as_select|
+--------+----+------+---------+
+*/
+'''
+
+
+A:
+
+• I’ll record the ClickHouse results and check whether the workspace has Superset dashboard or dataset definitions that could reveal consumers outside the query log.
+
+• Very interesting! We now have strong evidence that both models may be unused.
+
+### 1. Consumer investigation results
+
+| Consumer | `stg_s3_kafka__post_seen_queue` | `events__moderation_events` |
+|---|---:|---:|
+| Airflow downstream DAGs | 0 | 0 |
+| dbt downstream models | 0 | 0 |
+| ClickHouse dependent views | 0 | 0 |
+| SELECT queries over 31 days | 0 | 0 |
+| Superset queries observed | 0 | 0 |
+| dbt INSERT queries | 31 | 31 |
+| dbt DELETE queries | 31 | 31 |
+
+The only observed activity is consistent with the models refreshing themselves every day.
+
+### 2. What about Superset?
+
+We haven't ruled it out completely. There could be:
+
+- Registered datasets that nobody has queried recently.
+- Infrequently accessed dashboards.
+- Cached dashboard results.
+- Virtual datasets referencing these tables.
+
+We should check the Superset metadata database to establish whether such dependencies exist.
+
+### 3. Potential replacement models
+
+Interestingly, both topics already have corresponding models in our `events__hourly` DAG.
+
+| Daily model | Potential hourly replacement |
+|---|---|
+| `s3_kafka.stg_s3_kafka__post_seen_queue` | `events.int_post_seen_queue_events` |
+| `analytics.events__moderation_events` | `events.int_moderation_events` |
+
+We would need to verify their semantic and schema compatibility before considering replacement.
+
+### 4. My recommendation
+
+I would consider `clickhouse__kafka_staging` a **candidate for decommissioning**, subject to Superset dependency verification and confirmation from the analytics team.
+
+For our current task, I suggest:
+
+- Keep the DAG active.
+- Apply the agreed scheduling and timeout improvements.
+- Record potential decommissioning as a separate optimization proposal.
+- Avoid introducing additional dependencies until we establish whether these models are still needed.
+
+I've recorded the investigation results in **VAL-25**.
+
+Do you have access to the Superset metadata database? We could investigate registered datasets, charts and dashboards directly.
+
+
+Q:
+
+› I agree. But we wont go deeper now, not the current scope. Lets document the proposal for future improvement, with found evidence. And implement agreed scheduling improvements
+
+
+A:
+
+• I’ll document the evidence for a future decommissioning review and apply the agreed timeouts. I’ll check the existing schedule for a low-activity slot and verify that the move preserves the daily partition.
+
+• Implemented the changes in [clickhouse__kafka_staging.py](airflow/dags/dwh/clickhouse__kafka_staging.py).
+
+| Parameter | Previous | New |
+|---|---:|---:|
+| Schedule (UTC) | 03:00 | **06:42** |
+| DAG timeout | Unset | **15 min** |
+| dbt execution timeout | Unset | **10 min** |
+| Max active tasks | 6 | 6 |
+| Max active runs | 3 | 3 |
+
+I selected 06:42 to avoid early-hour workload congestion and the ClickHouse backup window.
+
+### Future optimization
+
+Recorded **OPT-14 — Review whether `clickhouse__kafka_staging` can be retired**, including all collected evidence, potential replacement models and remaining Superset dependency checks.
+
+### Validation
+
+All local checks passed. The schedule transition may reprocess the last logical date once, which I've documented in the rollout notes.
+
+The DAG remains active. Ready for review.
+
+
+Q:
+
+› Great, thanks! Lets move it to 6:50. And to Silver category, with explanation 'why silver' in the docstring
+
+
+A:
+
+• I’ll move the DAG to 06:50 UTC, update its tag and docstring to explain the dependency on `compactions`, and reconcile the layer counts in the task notes.
+
+• Updated `clickhouse__kafka_staging`:
+
+- **Schedule:** 06:50 UTC daily.
+- **Layer:** Silver.
+- **Docstring:** explains that both models consume Parquet partitions produced by the Bronze `compactions` DAG, despite having no explicit Airflow sensors.
+
+Task notes and inventory updated. We now have 6 Bronze and 6 Silver DAGs.
+
+All local checks passed. Ready for review.
+
+
+Q:
+
+› Great, approved, commited.
+
+
+A:
+
+• I’ll verify the commit and update the task notes with our progress and the next Bronze DAG.
+
+• Confirmed commit `29783a8e`. Working tree is clean, and task notes are updated.
+
+**Progress:** Bronze 3/6, Silver 1/6.
+
+Next up — `entities__dbt_daily`, currently scheduled at **03:00 UTC**.
+
+
+Q:
+
+› DAG entities__dbt_daily: tasks 1, '''
+Max Run Duration	00:12:10
+Mean Run Duration	00:07:53
+Min Run Duration	00:05:03
+'''
+
+
+A:
+
+• I’ll record the timings and trace `plus_subscription_intervals` through dbt before applying `prep`. I’ll also check how this DAG’s trigger timetable determines the processing date.
+
+• This DAG has the same implicit `compactions` dependency as `clickhouse__kafka_staging`, so I’ll use Silver here too. The model rebuilds the full table from available Parquet history and ignores the date Airflow passes. Moving it later could change which events it includes.
+
+• ## `entities__dbt_daily` — Silver
+
+Statistics recorded and [prep applied](airflow/dags/batch/entities/entities__dbt_daily.py).
+
+### Current configuration
+
+| Parameter | Value |
+|---|---:|
+| Tasks | 1 |
+| Schedule | 03:00 UTC daily |
+| DAG timeout | Unset |
+| Task timeout | Unset |
+| Retries | 3 |
+| Catchup | Enabled |
+| Min duration | 00:05:03 |
+| Mean duration | 00:07:53 |
+| Max duration | 00:12:10 |
+
+### Dependencies
+
+We have another implicit dependency on `compactions`.
+
+```text
+compactions
+    ↓
+S3 Parquet /plus-subscription-event/
+    ↓
+s3_kafka_compaction__plus_subscription_event
+    ↓
+analytics.plus_subscription_intervals
+```
+
+I've classified it as **Silver**, following our previous decision.
+
+### Interesting findings
+
+- The dbt model rebuilds the entire table every day, reading all available historical partitions.
+- The `date` variable supplied by Airflow is unused by the model.
+- No downstream Airflow sensors or dbt models were found. External consumers remain unverified.
+- Our previous ClickHouse investigation identified a query consuming **2.68 GiB** of memory and running for **257 seconds** for this model.
+
+### My recommendations
+
+| Parameter | Proposed |
+|---|---:|
+| Schedule | 05:40 UTC |
+| DAG timeout | 25 min |
+| Task timeout | 15 min |
+| Max active runs | 1 |
+| Catchup | Disabled |
+
+Since every execution rebuilds the entire table, concurrent runs and historical catchups appear unnecessary. Moving the schedule later may include newer subscription events, which we should consider.
+
+All local checks passed. Only `prep` changes have been applied so far.
+
+
+Q:
+
+› Agree. Lets move it to 8:45
+
+
+A:
+
+• I’ll set `entities__dbt_daily` to 08:45 UTC with the agreed timeouts, one active run, and catchup disabled. I’ll also check the timing against the ClickHouse backup and verify the schedule in Airflow.
+
+• Updated `entities__dbt_daily` with the agreed configuration.
+
+| Parameter | New value |
+|---|---|
+| Schedule | **08:45 UTC** |
+| DAG timeout | 25 min |
+| Task timeout | 15 min |
+| Max active runs | 1 |
+| Catchup | Disabled |
+| Retries | 3 (unchanged) |
+
+All local validation checks passed.
+
+Recorded rollout considerations, including possible same-day duplicate execution during the schedule transition and overlap with the ClickHouse backup snapshot.
+
+Ready for review.
+
+
+Q:
+
+› Explain 'overlap with the ClickHouse backup snapshot' please
+
+
+A:
+
+• I’ll check the backup task sequence against your event log to distinguish snapshot completion from the point when ClickHouse can serve queries again.
+
+• I meant that the **snapshot creation process** might still be running when `entities__dbt_daily` starts.
+
+Remember the event log you provided for `clickhouse_backup`? If we extrapolate that execution to our new schedule:
+
+| Event | Estimated time (UTC) |
+|---|---|
+| Backup starts | 07:55:00 |
+| Snapshot initiated and recovery task completed | 07:56:16 |
+| ClickHouse availability confirmed | 07:56:29 |
+| `entities__dbt_daily` starts | **08:45:00** |
+| Snapshot completion confirmed | 08:45:48 |
+| Backup DAG finishes | 08:46:08 |
+
+ClickHouse is already available approximately 48 minutes before our dbt task starts.
+
+The overlap is therefore with the background EBS snapshot operation, which is an expected part of our backup architecture.
+
+**I don't consider this a scheduling problem.** In fact, all our hourly ClickHouse workloads starting at 08:00 already operate during that snapshot creation period.
+
+08:45 is perfectly reasonable.
+
+
+Q:
+
+› Ah, OK, minor detail not worth mentioning.
+
+
+A:
+
+• I’ll remove the snapshot overlap from the rollout notes and keep the warning about a possible second run on the day of the schedule change.
+
+• Removed the snapshot overlap from the rollout notes. The 08:45 schedule remains unchanged.
+
+
+Q:
+
+› Approved and commited.
+
+
+A:
+
+• I’ll verify the commit, update the task notes, and confirm what’s left in Bronze.
+
+• Confirmed commit `cd209e98`. Working tree is clean, and task notes are updated.
+
+**Progress:** Bronze 3/5, Silver 2/7.
+
+Remaining Bronze DAGs:
+1. `adjoe_reports__daily` — 06:00 UTC.
+2. `users_moderation_candidates` — every 7 minutes.
+
+Let's continue with `adjoe_reports__daily`.
+
+
+Q:
+
+› DAG adjoe_reports__daily: 3 tasks, '''
+Max Run Duration	00:11:42
+Mean Run Duration	00:09:44
+Min Run Duration	00:08:01
+'''
+
+
+A:
+
+• I’ll record the timings, check the three tasks and their dependencies, and apply `prep` without changing the schedule or limits.
+
+• ## `adjoe_reports__daily` — Bronze
+
+Statistics recorded and [prep applied](airflow/dags/dwh/adjoe_reports__daily.py).
+
+### Current configuration
+
+| Parameter | Value |
+|---|---:|
+| Tasks | 3 |
+| Schedule | 06:00 UTC daily |
+| Max active tasks | 4 |
+| Max active runs | 1 |
+| DAG timeout | 8 hours |
+| Task timeout | 30 min |
+| Load retries | 12 |
+| Retry delay | 30 min |
+| Catchup | Disabled |
+| Min duration | 00:08:01 |
+| Mean duration | 00:09:44 |
+| Max duration | 00:11:42 |
+
+### Internal structure
+
+This DAG uses dynamic task mapping. Its three task definitions produce **15 task instances** during a regular execution.
+
+```text
+get_report_days
+    ├── load_revenue × 7
+    └── load_user_ad_data × 7
+```
+
+It reloads the previous seven complete days from the external adjoe API, saves raw reports to S3 and updates two ClickHouse tables:
+
+- `analytics.adjoe_revenue`
+- `analytics.adjoe_user_ad_data_daily`
+
+No explicit downstream Airflow dependencies or consuming dbt models were found.
+
+### Recommendations
+
+- Move the schedule to **06:40 UTC**, avoiding the hourly processing peak.
+- Preserve the existing concurrency and timeout settings.
+
+The eight-hour DAG timeout looks excessive at first glance, but it accommodates external reports that are pending generation. The retry policy explicitly allows six hours of waiting between attempts.
+
+### Validation
+
+40 offline tests passed, along with DAG parsing and serialization checks. Six integration tests were excluded because Docker is unavailable.
+
+Only `prep` changes have been applied.
+
+
+Q:
+
+› Agree. Lets move it to 10:45.
+
+
+A:
+
+• I’ll move `adjoe_reports__daily` to 10:45 UTC, update the README and schedule test, and verify that it still reloads the same seven complete days.
+
+• Moved `adjoe_reports__daily` to **10:45 UTC**.
+
+- Preserved concurrency, retries and timeouts.
+- Updated README, tests and task notes.
+- Recorded the potential duplicate execution during rollout.
+
+All 40 offline tests passed. Six Docker-dependent tests were excluded.
+
+Ready for review.
+
+
+Q:
+
+› Do we need hardcoded schedule in tests? I prefer more flexible solution
+
+
+A:
+
+• I’ll update the test to follow the DAG’s schedule constants and check that it still catches changes to the daily cadence or UTC timing.
+
+• Agreed. Removed the hardcoded schedule from the tests.
+
+The new test uses `DAG_START_HOUR` and `DAG_START_MINUTES` and verifies that Airflow schedules seven consecutive daily runs at the configured UTC time.
+
+Future schedule adjustments won't require test changes.
+
+**Validation:** 41 tests passed, 6 Docker-dependent tests excluded.
+
+
+Q:
+
+› Super, much better, thanks! Approved and commited.
+
+
+A:
+
+• I’ll verify the commit, update the task notes, and confirm the last Bronze DAG on our list.
+
+• Confirmed commit `1cce691f`. Working tree is clean, and task notes are updated.
+
+**Progress:** Bronze 4/5, Silver 2/7.
+
+Our last Bronze DAG is `users_moderation_candidates`, scheduled every 7 minutes.
+
+
+Q:
+
+› DAG users_moderation_candidates, 3 tasks, '''
+Max Run Duration	00:04:07
+Mean Run Duration	00:01:26
+Min Run Duration	00:00:25'''
+
+
+A:
+
+• I’ll record the timings and trace the three tasks and their dependencies. For `prep`, I’ll preserve the seven-minute interval and check how it relates to the processing window and timeouts.
+
+• I found an implicit dependency on `postgres_history`. The moderation rules use a ClickHouse snapshot of blocked email domains backed by its SCD2 table. I’ll apply the same Silver classification we used for the other confirmed data dependencies, without adding a wait to the seven-minute cycle.
+
+• ## `users_moderation_candidates` — Silver
+
+Statistics recorded and [prep applied](airflow/dags/online/moderation/generate_candidates.py).
+
+### Current configuration
+
+| Parameter | Value |
+|---|---:|
+| Tasks | 3 |
+| Schedule | Every 7 minutes |
+| Max active tasks | 1 |
+| Max active runs | 1 |
+| DAG timeout | 7 min |
+| Catchup | Disabled |
+| Min duration | 00:00:25 |
+| Mean duration | 00:01:26 |
+| Max duration | 00:04:07 |
+
+### Dependencies
+
+Another implicit dependency discovered in the dbt models:
+
+```text
+postgres_history
+    ↓
+postgres_history__blocked_email_domains__scd2
+    ↓
+postgres_snapshot__blocked_email_domains
+    ↓
+domain_group → facts → rules
+    ↓
+users_moderation_accum
+```
+
+The moderation pipeline combines live events with the latest available blocked email domains snapshot.
+
+I've classified it as **Silver** and explained why in the docstring.
+
+### Time budget
+
+| Task | Maximum execution budget |
+|---|---:|
+| dbt model | 180 sec |
+| Metrics collection, first attempt | 110 sec |
+| Retry delay | 10 sec |
+| Metrics collection, second attempt | 110 sec |
+| **Total** | **410 sec** |
+| DAG timeout | 420 sec |
+
+Only 10 seconds remain for orchestration overhead in the worst case. However, the observed maximum duration leaves 173 seconds of headroom.
+
+### Recommendation
+
+**Keep the existing schedule, concurrency and timeouts.**
+
+This is an online moderation pipeline with a dedicated alerting mechanism. Its seven-minute cadence also naturally distributes executions across different minutes of the hour.
+
+All local validation checks passed. Only `prep` changes were applied.
+
+With this reclassification, our inventory now contains **4 Bronze and 8 Silver DAGs**. All four Bronze DAGs have been reviewed.
+
+
+Q:
+
+› Well, I would set max tasks 2, and leave it in Bronze. Blocked email domains dependency is imlicit indeed and it is very slow changing table, so in practice this dependency is irrelevant
+
+
+A:
+
+• I’ll set `max_active_tasks` to 2, restore the Bronze tag, and document why the blocked-domain snapshot doesn’t govern this DAG’s schedule. I’ll also verify which tasks can now run together.
+
+• Updated `users_moderation_candidates`:
+
+- **Layer:** Bronze.
+- **Max active tasks:** 2.
+- **Max active runs:** 1, unchanged.
+- **Schedule:** Every 7 minutes, unchanged.
+
+The docstring explains why the slowly changing blocked email domains dependency does not affect scheduling.
+
+Metrics collection and the completion task can now proceed independently after dbt succeeds.
+
+Task notes updated. All local validation checks passed. Ready for review.
+
+
+Q:
+
+› OK, approved and commited.
+
+
+A:
+
+• I’ll verify the commit, mark Bronze complete in the task notes, and check which Silver DAGs remain.
+
+• Confirmed commit `95e441b7`. Working tree is clean, and task notes are updated.
+
+**Bronze layer completed!**
+
+| Layer | Reviewed | Total |
+|---|---:|---:|
+| Infrastructure | 6 | 6 |
+| Bronze | 5 | 5 |
+| Silver | 2 | 7 |
+| Gold | 0 | 17 |
+| **Total** | **13** | **35** |
+
+### Remaining Silver DAGs
+
+1. `dimensions__hourly`
+2. `postgres_dumps`
+3. `game_recommendations_datasets`
+4. `compactions_daily_sensors`
+5. `entities`
+
+I'd suggest starting with **`dimensions__hourly`**, as it directly depends on `postgres_history` and is important for downstream Gold processing.
+
+
+Q:
+
+› OK, give me the usual table for silver dags (#      DAG                            Schedule (UTC)     Frequency)
+
+
+A:
+
+• | # | DAG | Schedule (UTC) | Frequency |
+|---:|---|---|---|
+| 1 | `dimensions__hourly` | `:00` | Hourly |
+| 2 | `postgres_dumps` | `:00` | Hourly |
+| 3 | `game_recommendations_datasets` | `:15` | Hourly |
+| 4 | `compactions_daily_sensors` | `00:15` | Daily |
+| 5 | `entities` | `00:15` | Daily |
+| 6 | `clickhouse__kafka_staging` ✅ | `06:50` | Daily |
+| 7 | `entities__dbt_daily` ✅ | `08:45` | Daily |
+
+✅ Already reviewed and committed.
+
+**Total:** 7 DAGs — 3 hourly, 4 daily.
+
+
+Q:
+
+› DAG dimensions__hourly: 11 tasks, '''
+Max Run Duration	00:28:03
+Mean Run Duration	00:22:30
+Min Run Duration	00:17:15
+```
+
+
+A:
+
+• I’ll record the timings, trace the upstream waits and downstream consumers, and check how the 11 tasks share the hourly window. I’ll keep scheduling and concurrency unchanged during `prep`.
+
+• Both dbt branches wait for the same six `postgres_history` tasks. I also found that six downstream DAGs import the start minute directly from the DAG file. I’ll test whether that registers `dimensions__hourly` under the importing file, as we saw with `postgres_history`.
+
+• ## `dimensions__hourly` — Silver
+
+Statistics recorded and [prep applied](airflow/dags/dwh/dimensions_hourly.py).
+
+### Current configuration
+
+| Parameter | Value |
+|---|---:|
+| Tasks | 11 |
+| Schedule | `:00` UTC hourly |
+| Max active tasks | 2 |
+| Max active runs | 1 |
+| DAG timeout | 60 min |
+| Task timeout | 60 min |
+| Sensor timeout | 60 min |
+| dbt retries | 3 |
+| Catchup | Enabled |
+| Min duration | 00:17:15 |
+| Mean duration | 00:22:30 |
+| Max duration | 00:28:03 |
+
+### Upstream dependencies
+
+Six sensors wait for corresponding `postgres_history` SCD2 tasks:
+
+- `account`
+- `account_device`
+- `account_languages`
+- `blocked_email_domains`
+- `device_languages`
+- `mobile_device_info`
+
+### Internal structure
+
+```text
+6 × postgres_history sensors
+            │
+            ├── dbt user_profile_history ─────┐
+            │                                 │
+            └── dbt dim_locale                │
+                    ↓                         │
+                move_locale_to_s3             │
+                    ↓                         │
+                create_success_marker ────────┤
+                                              ↓
+                                             done
+```
+
+### Downstream dependencies
+
+**10 active Gold DAGs** depend on `user_profile_history`.
+
+| Hourly | Daily |
+|---|---|
+| `content_makers` | `chats__daily` |
+| `feed_als_features` | `common_metrics` |
+| `games_opensearch` | `gyml_basic_index` |
+| `gyml_gnn_user_index_update_v2` | `marts__analytics` |
+| | `moderation__daily` |
+| | `top_content` |
+
+### Interesting findings
+
+**1. DAG import side effects**
+
+Six downstream DAGs import `DAG_START_MINUTES` directly from `dimensions_hourly.py`. I reproduced the same unintended DAG registration we encountered with `compactions` and `postgres_history`.
+
+I recommend applying our established module separation convention here too.
+
+**2. Implicit dependency on `language`**
+
+Both dbt models consume `postgres_snapshot__language`, but there is no corresponding sensor. This may be intentional if the language dictionary changes infrequently.
+
+**3. Execution time**
+
+The measured duration includes waiting for `postgres_history`. Comparing their statistics:
+
+| DAG | Mean | Max |
+|---|---:|---:|
+| `postgres_history` | 20:05 | 24:05 |
+| `dimensions__hourly` | 22:30 | 28:03 |
+
+These durations overlap substantially. We need individual task timings to distinguish actual computation from waiting.
+
+### Preliminary recommendations
+
+- Consider moving the start to `:10` or `:15` to reduce unnecessary sensor activity.
+- Increase `max_active_tasks` to 6, allowing all six sensors to check concurrently.
+- Preserve `max_active_runs=1`.
+- Investigate individual task durations before reducing timeouts.
+- Separate the shared schedule module from DAG construction.
+
+Only `prep` changes have been applied. All local validation checks passed.
+
+
+Q:
+
+› I just discover that in current schedule we are waiting 15 min for postgres_history, so 22 min run duration is 15+7 where 7 is run-time, cool?
+
+
+A:
+
+• Exactly! That's a very useful observation.
+
+| Phase | Duration |
+|---|---:|
+| Waiting for `postgres_history` | ~15 min |
+| Actual processing | ~7 min |
+| **Total DAG duration** | **~22 min** |
+
+This also means that although `postgres_history` takes 20 minutes on average, the six tables we depend on are generally available earlier.
+
+Moving `dimensions__hourly` to `:15` could eliminate most unnecessary sensor checks while preserving approximately the same completion time of `:22`.
+
+Another benefit is freeing Airflow scheduler and worker resources during the busiest part of the hour.
+
+I'd propose:
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Start minute | `:00` | **`:15`** |
+| Max active tasks | 2 | **6** |
+| Max active runs | 1 | 1 |
+| DAG timeout | 60 min | **25 min** |
+| Sensor timeout | 60 min | **15 min** |
+| Task timeout | 60 min | **10 min** |
+
+That gives us a nominal completion deadline of `:40`, leaving 20 minutes for the remaining Gold-layer processing.
+
+
+Q:
+
+› I agree. Probably we could move it even to ':10' in hope that our optimisation would speed-up postgres_history, don't you think?
+
+
+A:
+
+• Yes, I prefer `:10` as well. We've increased `postgres_history` concurrency from 16 to 20, so earlier data availability is plausible.
+
+| Scenario | Start `:10` | Start `:15` |
+|---|---:|---:|
+| Upstream ready at `:10` | Finish `:17` | Finish `:22` |
+| Upstream ready at `:12` | Finish `:19` | Finish `:22` |
+| Upstream ready at `:15` | Finish `:22` | Finish `:22` |
+| Upstream ready at `:20` | Finish `:27` | Finish `:27` |
+
+These are approximate estimates assuming seven minutes of processing and immediate readiness detection.
+
+Starting at `:10` gives us an opportunity to benefit from upstream improvements while still eliminating ten minutes of unnecessary sensor activity.
+
+I'd also slightly increase the proposed sensor timeout to accommodate delayed upstream runs.
+
+| Parameter | Proposed |
+|---|---:|
+| Start minute | **`:10`** |
+| Max active tasks | 6 |
+| Max active runs | 1 |
+| DAG timeout | 25 min |
+| Sensor timeout | 20 min |
+| Task timeout | 10 min |
+
+This gives us a nominal DAG deadline of `:35`, leaving 25 minutes for Gold-layer processing.
+
+
+Q:
+
+› Great! And we need to solve import problem as well
+
+
+A:
+
+• I’ll apply the `:10` schedule and agreed limits, split the import-safe module from the DAG entry point, and verify that downstream sensors still target the right logical hour.
+
+• I found four daily DAGs with hardcoded `:00` targets and three manually triggered GYML workflows that also resolve profile hours to `:00`. I’ll update those sensor targets to follow the shared minute while preserving the requested data hour and S3 paths. I’ll also check what happens to historical runs at cutover.
+
+• The import test now registers no DAG from the shared module. I also verified all 15 profile sensors across 13 DAGs. The cutover simulation exposed two risks: Airflow can repeat the last processed hour, and older runs have `:00` logical dates. I’ll cover the historical lookup and record the rollout steps.
+
+• The focused tests passed, including a day containing both `:00` and `:10` runs. The 24-hour and manual sensors now check Airflow’s run history for older dates. I’ll verify that lookup against a local Airflow database and confirm the other PostgreSQL sensors kept their original timeouts.
+
+• Implemented the agreed changes and resolved the import problem.
+
+### Final configuration
+
+| Parameter | Previous | New |
+|---|---:|---:|
+| Start minute | `:00` | **`:10`** |
+| Max active tasks | 2 | **6** |
+| Max active runs | 1 | 1 |
+| DAG timeout | 60 min | **25 min** |
+| Sensor timeout | 60 min | **20 min** |
+| Task timeout | 60 min | **10 min** |
+
+### Module separation
+
+Following our established convention:
+
+- [dimensions_hourly.py](airflow/dags/dwh/dimensions_hourly.py) — shared schedule constant, safe to import.
+- [dimensions_hourly_dag.py](airflow/dags/dwh/dimensions_hourly_dag.py) — DAG construction and task definitions.
+
+### Validation
+
+- Verified all six upstream sensors and 15 downstream sensors across 13 DAGs.
+- Added historical lookup support for manual GYML runs and the daily 24-hour sensor.
+- Verified that importing the shared module registers no DAG.
+- **31 tests passed.** The full import check required a local Paramiko compatibility workaround.
+
+Rollout considerations are recorded, including potential duplicate processing of the last hourly partition during transition.
+
+Ready for review.
+
+
+Q:
+
+› I'm not happy with naming: in external_tasks module you're using 'from dwh.dimensions_hourly import DAG_START_MINUTES' but it should be imported like 'from dwh.dimensions_hourly import DIM_HOURLY_DAG_START_MINUTES' or so
+
+
+A:
+
+• I’ll use `DAG_START_MINUTES as DIM_HOURLY_DAG_START_MINUTES` in `external_tasks.py`, matching the other consumers, and update the test that patches that name.
+
+• Updated the import in `external_tasks.py` to match our existing convention:
+
+```python
+from dwh.dimensions_hourly import DAG_START_MINUTES as DIM_HOURLY_DAG_START_MINUTES
+```
+
+Updated the corresponding test. All 31 tests passed.
+
+
+Q:
+
+› Also you changed logic in function 'gyml_run_dth_execution_date' but its name and signature tell us nothing about 'profile'. I think you should leave that parser as it was, and add something like 'user_profile_run_dth'
+
+
+A:
+
+• I’ll restore `gyml_run_dth_execution_date` as the UTC hour parser, move profile lookup into `user_profile_run_dth`, and update both training sensors and their tests.
+
+• Restored `gyml_run_dth_execution_date` to its original implementation and added `user_profile_run_dth` for profile-specific execution date resolution.
+
+Both GYML training sensors now use the new function.
+
+Added a regression test confirming that the original parser performs no database lookups. **All 32 tests passed.**
+
+
+Q:
+
+› Good, approved and commited, thanks
+
+
+A:
+
+• I’ll verify the commit, mark `dimensions__hourly` complete in the notes, and confirm the remaining Silver DAGs.
+
+• Confirmed commit `c9e6a3d9`. Working tree is clean, and task notes are updated.
+
+**Silver progress — 3/7 completed.**
+
+| # | Remaining DAG | Schedule (UTC) | Frequency |
+|---:|---|---|---|
+| 1 | `postgres_dumps` | `:00` | Hourly |
+| 2 | `game_recommendations_datasets` | `:15` | Hourly |
+| 3 | `compactions_daily_sensors` | `00:15` | Daily |
+| 4 | `entities` | `00:15` | Daily |
+
+Next up — **`postgres_dumps`**.
+
+
+Q:
+
+› Sorry, it will have to wait tomorrow. Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to export today’s conversation and verify the saved transcript.
