@@ -5903,3 +5903,903 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to export today’s conversation and verify the saved transcript.
+
+## 2026-12-18 dwh schema drift
+
+Q:
+
+› Hi, in this session we will be working on 'detected schema drift' in postresql db. Airflow task popup an alert: ''':warning: PostgreSQL schema drift detected. Create mr in gameram-dwh/gameram_dbt with label cdc and update schemas
+Table: public.coin_purchase
+Connection: gameram_prod_conn
+Contract: /usr/local/airflow/dags/external_files/gameram_prod_schemas.json
+Dag: postgres_history
+Task: postgres_history__coin_purchase__tg.check_schema_contract
+Execution Time: 2026-12-18 08:00:00+00:00
+Log Url: https://6d11a15d-f335-429a-a2cd-71fd3fc3f24d-vpce.c67.airflow.us-east-1.on.aws/dags/postgres_history/grid?dag_run_id=scheduled__2026-12-18T08%3A00%3A00%2B00%3A00&task_id=postgres_history__coin_purchase__tg.check_schema_contract&base_date=2026-12-18T08%3A00%3A00%2B0000&tab=logs
+Diff:
+json
+{
+  "added_columns": [
+    {
+      "admin_comment": {
+        "is_nullable": true,
+        "ordinal_position": 39,
+        "pg_type": "text"
+      }
+    },
+    {
+      "admin_id": {
+        "is_nullable": true,
+        "ordinal_position": 38,
+        "pg_type": "int8"
+      }
+    },
+    {
+      "plus_revoke_comment": {
+        "is_nullable": true,
+        "ordinal_position": 42,
+        "pg_type": "text"
+      }
+    },
+    {
+      "plus_revoked_at": {
+        "is_nullable": true,
+        "ordinal_position": 40,
+        "pg_type": "timestamp"
+      }
+    },
+    {
+      "plus_revoked_by": {
+        "is_nullable": true,
+        "ordinal_position": 41,
+        "pg_type": "int8"
+      }
+    }
+  ]
+}
+'''. Actual table schema will be provided in next message
+
+
+A:
+
+• Got it. The `public.coin_purchase` table has five new nullable columns.
+
+| Column | PostgreSQL type | Position |
+|---|---|---:|
+| `admin_id` | `int8` | 38 |
+| `admin_comment` | `text` | 39 |
+| `plus_revoked_at` | `timestamp` | 40 |
+| `plus_revoked_by` | `int8` | 41 |
+| `plus_revoke_comment` | `text` | 42 |
+
+I'll wait for the actual table schema before making changes. Then we'll check the schema contract, CDC ingestion, and affected dbt models, following existing repository conventions.
+
+
+Q:
+
+› actual schema: '''
+CREATE TABLE public.coin_purchase (
+	id bigserial NOT NULL,
+	account_id int8 NOT NULL,
+	request_id uuid NOT NULL,
+	item_type public."coin_item_type" NOT NULL,
+	tier public."coin_tier" NOT NULL,
+	country_code varchar(2) NOT NULL,
+	price_coins int8 NOT NULL,
+	brand public."gift_card_brand" NULL,
+	provider public."gift_card_provider" NULL,
+	provider_brand_id text NULL,
+	provider_product_id text NULL,
+	face_value numeric(12, 2) NULL,
+	face_currency varchar(3) NULL,
+	delivery_type public."gift_card_delivery_type" NULL,
+	price_usd numeric(12, 2) NULL,
+	redeem_instructions text NULL,
+	plus_days int2 NULL,
+	status public."coin_purchase_status" DEFAULT 'PENDING'::coin_purchase_status NOT NULL,
+	provider_order_id text NULL,
+	redeem_data bytea NULL,
+	provider_cost numeric(12, 2) NULL,
+	provider_cost_currency varchar(3) NULL,
+	failure_reason text NULL,
+	created_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	updated_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	finished_at timestamp NULL,
+	description text NULL,
+	plus_subscription_id int8 NULL,
+	failure_code text NULL,
+	provider_cost_base numeric(12, 2) NULL,
+	provider_cost_fee numeric(12, 2) NULL,
+	plus_activated_at timestamp NULL,
+	plus_expires_at timestamp NULL,
+	plus_holder_account_id int8 NULL,
+	ip inet NULL,
+	order_attempt_count int4 DEFAULT 0 NOT NULL,
+	order_next_attempt_at timestamp NULL,
+	admin_id int8 NULL,
+	admin_comment text NULL,
+	plus_revoked_at timestamp NULL,
+	plus_revoked_by int8 NULL,
+	plus_revoke_comment text NULL,
+	CONSTRAINT ck_coin_purchase_admin CHECK ((((admin_id IS NULL) = (admin_comment IS NULL)) AND ((admin_id IS NULL) OR (item_type = 'PLUS_GIFT'::coin_item_type)))),
+	CONSTRAINT ck_coin_purchase_failure_code CHECK (((failure_code IS NULL) OR (status = 'FAILED'::coin_purchase_status))),
+	CONSTRAINT ck_coin_purchase_failure_reason CHECK (((status = 'FAILED'::coin_purchase_status) = (failure_reason IS NOT NULL))),
+	CONSTRAINT ck_coin_purchase_finished_at CHECK (((status = 'PENDING'::coin_purchase_status) = (finished_at IS NULL))),
+	CONSTRAINT ck_coin_purchase_item_fields CHECK ((((item_type = 'GIFT_CARD'::coin_item_type) AND (brand IS NOT NULL) AND (provider IS NOT NULL) AND (provider_brand_id IS NOT NULL) AND (face_value IS NOT NULL) AND (face_value > (0)::numeric) AND (face_currency IS NOT NULL) AND (delivery_type IS NOT NULL) AND (price_usd IS NOT NULL) AND (price_usd > (0)::numeric) AND (plus_days IS NULL)) OR ((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) AND (plus_days IS NOT NULL) AND (plus_days > 0) AND (brand IS NULL) AND (provider IS NULL) AND (provider_brand_id IS NULL) AND (provider_product_id IS NULL) AND (face_value IS NULL) AND (face_currency IS NULL) AND (delivery_type IS NULL) AND (price_usd IS NULL) AND (redeem_instructions IS NULL) AND (provider_order_id IS NULL) AND (redeem_data IS NULL)))),
+	CONSTRAINT ck_coin_purchase_order_attempt_count CHECK ((order_attempt_count >= 0)),
+	CONSTRAINT ck_coin_purchase_plus_activated CHECK (((plus_activated_at IS NULL) OR ((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) AND (status = 'COMPLETED'::coin_purchase_status)))),
+	CONSTRAINT ck_coin_purchase_plus_expires_at CHECK (((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) = (plus_expires_at IS NOT NULL))),
+	CONSTRAINT ck_coin_purchase_plus_holder CHECK (((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) = (plus_holder_account_id IS NOT NULL))),
+	CONSTRAINT ck_coin_purchase_plus_revoked CHECK ((((plus_revoked_at IS NULL) = (plus_revoked_by IS NULL)) AND ((plus_revoked_at IS NULL) = (plus_revoke_comment IS NULL)) AND ((plus_revoked_at IS NULL) OR (item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type]))))),
+	CONSTRAINT ck_coin_purchase_plus_subscription CHECK (((plus_subscription_id IS NULL) OR ((item_type = ANY (ARRAY['PLUS'::coin_item_type, 'PLUS_GIFT'::coin_item_type])) AND (plus_activated_at IS NOT NULL)))),
+	CONSTRAINT ck_coin_purchase_price CHECK (((price_coins > 0) OR ((admin_id IS NOT NULL) AND (price_coins = 0)))),
+	CONSTRAINT ck_coin_purchase_provider_cost CHECK (((provider_cost IS NULL) = (provider_cost_currency IS NULL))),
+	CONSTRAINT ck_coin_purchase_provider_cost_parts CHECK ((((provider_cost_base IS NULL) = (provider_cost_fee IS NULL)) AND ((provider_cost_base IS NULL) OR (provider_cost IS NOT NULL)))),
+	CONSTRAINT ck_coin_purchase_redeem_data CHECK (((redeem_data IS NULL) OR (status = 'COMPLETED'::coin_purchase_status))),
+	CONSTRAINT pk_coin_purchase PRIMARY KEY (id),
+	CONSTRAINT uk_coin_purchase_account_request UNIQUE (account_id, request_id),
+	CONSTRAINT uk_coin_purchase_provider_order UNIQUE (provider, provider_order_id),
+	CONSTRAINT fk_coin_purchase_plus_subscription FOREIGN KEY (plus_subscription_id) REFERENCES public.plus_subscriptions(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_coin_purchase_account ON public.coin_purchase USING btree (account_id, id);
+CREATE INDEX idx_coin_purchase_gift_card_updated_at ON public.coin_purchase USING btree (updated_at) WHERE (item_type = 'GIFT_CARD'::coin_item_type);
+CREATE INDEX idx_coin_purchase_pending ON public.coin_purchase USING btree (created_at) WHERE (status = 'PENDING'::coin_purchase_status);
+CREATE INDEX idx_coin_purchase_plus_expires_pending ON public.coin_purchase USING btree (plus_expires_at) WHERE ((plus_expires_at IS NOT NULL) AND (plus_activated_at IS NULL));
+CREATE INDEX idx_coin_purchase_plus_holder ON public.coin_purchase USING btree (plus_holder_account_id, id) WHERE (plus_holder_account_id IS NOT NULL);
+CREATE INDEX idx_coin_purchase_plus_subscription ON public.coin_purchase USING btree (plus_subscription_id) WHERE (plus_subscription_id IS NOT NULL);
+CREATE UNIQUE INDEX ux_coin_purchase_request_id ON public.coin_purchase USING btree (request_id);
+
+-- Table Triggers
+
+create trigger trg_coin_purchase_updated_at before
+update
+    on
+    public.coin_purchase for each row execute function set_updated_at();
+'''
+
+
+A:
+
+• I’ll trace `coin_purchase` through the repository and compare the contract and dbt models with the supplied DDL.
+
+• The contract and CDC config both stop at column 37. I also found two outdated statements in the docs. The DDL allows `PLUS_GIFT` and a zero price for admin-issued gifts. I’ll update those descriptions alongside the five new fields.
+
+• The CDC generator produced the expected nullable types and a microsecond timestamp conversion for `plus_revoked_at`. The test suite stopped during setup because `testcontainers` is missing. I’ll check the generated schema and all four documentation entries directly.
+
+• Updated the `coin_purchase` schema drift locally.
+
+### Changes
+
+| Column | PostgreSQL | ClickHouse |
+|---|---|---|
+| `admin_id` | `int8` | `Nullable(Int64)` |
+| `admin_comment` | `text` | `Nullable(String)` |
+| `plus_revoked_at` | `timestamp` | `Nullable(DateTime64(6))` |
+| `plus_revoked_by` | `int8` | `Nullable(Int64)` |
+| `plus_revoke_comment` | `text` | `Nullable(String)` |
+
+### Updated files
+
+- `configs/cdc/gameram_prod/airflow/table_schemas.json`
+- `configs/cdc/gameram_prod/tables/generated/coin_purchase.yaml`
+- `models/documentation/source_cdc_complete.yml`
+- `models/documentation/source_cdc_readers.yml`
+
+### Validation
+
+- ✅ CDC configuration regenerated successfully.
+- ✅ All 42 columns match between the contract and generated configuration.
+- ✅ YAML, JSON and Git diff checks passed.
+- ⚠️ Full pytest suite blocked by missing `testcontainers` dependency.
+
+**Deployment pending.** Changes remain uncommitted locally. The GitLab MR needs the `cdc` label to trigger the CDC pipeline. Production Airflow has not been modified.
+
+
+Q:
+
+› Well, you chose a wrong path and don't collect enough information before actually doing something. You have to rollback changes and ask me about any additional instructions and/or information I have for you
+
+
+A:
+
+• I’ll verify the diff, revert only my edits, and check that the working tree is back to its original state.
+
+• All changes have been rolled back. The working tree is clean.
+
+I moved ahead prematurely without gathering your full instructions.
+
+**What additional instructions, context, or information do you have for me regarding this schema drift?**
+
+I'll wait for your guidance before proceeding.
+
+
+Q:
+
+› Yes, I have a few information blocks that could help us with this task. I'll ley you know when I finish providing info, OK?
+
+
+A:
+
+• Of course. Send the information blocks one by one. I'll wait until you explicitly tell me you're finished before analyzing or making any changes.
+
+
+Q:
+
+› Yes, I have a few information blocks that could help us with this task. I'll let you know when I finish providing info, OK?
+
+
+A:
+
+• Understood. I'll wait for all the information blocks and your explicit signal that you're finished before proceeding.
+
+
+Q:
+
+› Before making changes we need to create a new branch, name it 'fix/coin_purchase-schema'. After that look for instructions in docs -- how to deal with schema drift. After that lets discuss our next steps.
+
+
+A:
+
+• Noted. Once you confirm you've finished providing information, we'll proceed in this order:
+
+1. Create and switch to `fix/coin_purchase-schema`.
+2. Find and review the repository's schema drift documentation.
+3. Discuss the proposed next steps together.
+4. Make changes only after we agree on the approach.
+
+I'll wait for your remaining information.
+
+
+Q:
+
+› Well, I finished providing information for this step. Go
+
+
+A:
+
+• I’ll check the working tree, create `fix/coin_purchase-schema`, then review the schema drift instructions and pause for discussion before editing files.
+
+• ## 1. Branch created ✅
+
+- **Branch:** `fix/coin_purchase-schema`
+- **Based on:** `main`
+- **Working tree:** Clean
+
+No files have been modified.
+
+## 2. Documentation findings
+
+I found three relevant documents:
+
+- [README.md — CDC CI workflow](gameram_dbt/README.md#L797)
+- [tools/README.md — Schema generation](gameram_dbt/tools/README.md#L131)
+- [history_tables.md — Schema drift replay](gameram_dbt/docs/history_tables.md#L557)
+
+The documented workflow uses GitLab CI to automatically regenerate and commit schema contracts and CDC configurations.
+
+Since `coin_purchase` is already registered in `configurator_prod.yaml` and all five new columns use supported PostgreSQL types, I see no need for manual configuration changes at this stage.
+
+## 3. Proposed next steps
+
+### Phase 1 — Trigger CDC automation
+
+1. Create an empty commit, as explicitly supported by the documentation.
+   ```bash
+   git commit --allow-empty -m "ci: trigger CDC schema update for coin_purchase"
+   ```
+2. Push the branch to GitLab.
+3. Create an MR targeting `main` with the **`cdc`** label.
+4. Wait for the CI jobs:
+   - `build-cdc-table-schemas`
+   - `create-cdc`
+
+### Phase 2 — Review generated changes
+
+5. Verify the generated schema against the PostgreSQL DDL you provided.
+6. Check for unrelated schema changes.
+7. Review pipeline results and merge when approved.
+
+### Phase 3 — Airflow recovery
+
+After deployment, the documentation prescribes chronological replay of both raw history and SCD2 tasks, starting from the first detected drift hour through the latest completed hour.
+
+Our candidate starting point is **2026-12-18 08:00 UTC**, subject to confirming that this was the first drift occurrence.
+
+All five columns are nullable and additive, so the documented standard replay procedure applies.
+
+---
+
+**My recommendation is to proceed with the empty commit and CDC-labelled MR.**
+
+Before proceeding, do you have any additional instructions regarding the commit, MR, or schema drift workflow?
+
+
+Q:
+
+› Can you check and provide evidence that new columns are compatible with automated pipeline?
+
+
+A:
+
+• I’ll check the actual CI jobs and type mappings, then run the generator against a temporary copy of the contract with the five new columns. I’ll keep the branch unchanged.
+
+• ## Conclusion
+
+**All five new columns are compatible with the existing automated CDC configurator and generator.** No changes to the Python type mappings or table registration are required.
+
+I verified this through source code inspection and a successful local simulation using the actual CDC tools.
+
+## 1. PostgreSQL type support
+
+Source: [types.py, lines 211–220](gameram_dbt/tools/src/cdc/pipelines/configurator/types.py#L211-L220)
+
+The configurator explicitly supports all three PostgreSQL types involved:
+
+```python
+PGType.INT8: NoOpTypeCast(CHType.INT64),
+PGType.TEXT: NoOpTypeCast(CHType.STRING),
+PGType.TIMESTAMP: CHExpression(
+    expression_template="fromUnixTimestamp64Micro({column_name})",
+    input_type=CHType.INT64,
+    output_type=CHType.DATETIME64_6,
+),
+```
+
+The expected mappings are:
+
+| Column | PostgreSQL | Debezium reader | ClickHouse history | Supported |
+|---|---|---|---|---|
+| `admin_id` | `int8` | Int64 | Int64 | ✅ |
+| `admin_comment` | `text` | String | String | ✅ |
+| `plus_revoked_at` | `timestamp` | Int64 | DateTime64(6) | ✅ |
+| `plus_revoked_by` | `int8` | Int64 | Int64 | ✅ |
+| `plus_revoke_comment` | `text` | String | String | ✅ |
+
+All five retain their nullable property.
+
+## 2. Timestamp precision compatibility
+
+There is one additional validation worth highlighting.
+
+Source: [tables.py, lines 61–78](gameram_dbt/tools/src/cdc/pipelines/configurator/tables.py#L61-L78)
+
+The configurator rejects PostgreSQL timestamps with non-standard precision.
+
+```python
+TIMESTAMP_STANDARD_PRECISION = 6
+```
+
+Your DDL specifies:
+
+```sql
+plus_revoked_at timestamp NULL
+```
+
+This uses PostgreSQL's standard microsecond precision, which is compatible with the configurator.
+
+The existing `coin_purchase` configuration already uses the same conversion for `plus_activated_at`, `plus_expires_at` and `order_next_attempt_at`.
+
+## 3. Actual local pipeline simulation
+
+I created an isolated temporary environment outside the repository and performed the following:
+
+1. Loaded the existing PostgreSQL schema contract.
+2. Passed the five new columns through `PGColumnInfo.from_record()`, using metadata corresponding to your DDL.
+3. Added them to a temporary schema contract.
+4. Executed the actual `configure-cdc` command.
+5. Executed the actual `generate-cdc` command.
+6. Compared the generated configurations against the repository versions.
+
+These are the same generator commands used by [GitLab CI, lines 85–86](gameram_dbt/.gitlab-ci.yml#L85-L86).
+
+### Results
+
+| Validation | Result |
+|---|---|
+| PostgreSQL metadata parsing | ✅ Passed |
+| `configure-cdc` | ✅ Passed |
+| `generate-cdc` | ✅ Passed |
+| All 42 columns in correct order | ✅ Passed |
+| Nullable properties preserved | ✅ Passed |
+| Timestamp conversion generated | ✅ Passed |
+| Unrelated table configurations unchanged | ✅ Passed |
+
+### Actual generated YAML
+
+The configurator produced the following additions:
+
+```yaml
+- name: admin_id
+  type:
+    name: Int64
+    nullable: true
+- name: admin_comment
+  type:
+    name: String
+    nullable: true
+- name: plus_revoked_at
+  type:
+    name: Int64
+    nullable: true
+- name: plus_revoked_by
+  type:
+    name: Int64
+    nullable: true
+- name: plus_revoke_comment
+  type:
+    name: String
+    nullable: true
+```
+
+It also automatically generated the required timestamp cast:
+
+```yaml
+- column_name: plus_revoked_at
+  expression: '''fromUnixTimestamp64Micro(plus_revoked_at) as plus_revoked_at'''
+  resulting_type:
+    name: DateTime64(6)
+    nullable: true
+```
+
+The generated dbt configuration macro contained the corresponding conversion:
+
+```python
+'plus_revoked_at': {
+    'type_cast_expression': 'fromUnixTimestamp64Micro(plus_revoked_at) as plus_revoked_at',
+    'type_cast_result': {
+        'type': 'DateTime64(6)',
+        'nullable': True,
+    }
+}
+```
+
+## 4. Schema drift recovery compatibility
+
+According to [history_tables.md — Schema drift replay](gameram_dbt/docs/history_tables.md#L557), the automated recovery procedure supports compatible additive schema changes.
+
+Our case satisfies the documented conditions:
+
+| Condition | Result |
+|---|---|
+| Only new columns added | ✅ |
+| No columns removed | ✅ |
+| No columns renamed | ✅ |
+| No existing types changed | ✅ |
+| No primary key changes | ✅ |
+| No new non-nullable defaults | ✅ |
+| All new types supported | ✅ |
+
+The existing `on_schema_change: append_new_columns` mechanism should handle these additions during replay.
+
+## 5. Remaining limitations
+
+The local simulation verifies configuration and model generation. It does not establish that production PostgreSQL introspection, GitLab CI, ClickHouse execution or Airflow replay will succeed. Those remain to be verified during deployment.
+
+## Recommendation
+
+Proceed with the standard **empty commit → MR with `cdc` label → automated schema generation** workflow.
+
+Based on the evidence, I see no technical reason to manually modify the schema contracts, generated configurations or configurator source code.
+
+**Repository state remains unchanged.** We are on `fix/coin_purchase-schema`, with a clean working tree and no new commits.
+
+
+Q:
+
+› Great, thanks! One other thing, earlier you mentioned some outdated info in docs? Something else we could fix for this table?
+
+
+A:
+
+• I’ll compare the `coin_purchase` documentation across all four CDC models with your DDL and flag which corrections the schema supports directly.
+
+• Yes! I found a broader documentation gap than I originally noticed.
+
+## 1. Outdated business rules
+
+Comparing the existing documentation against your PostgreSQL DDL reveals several discrepancies.
+
+| Field | Current documentation | Actual schema |
+|---|---|---|
+| `item_type` | `GIFT_CARD`, `PLUS` | Also supports `PLUS_GIFT` |
+| `price_coins` | Always greater than zero | Can be zero for admin-issued gifts |
+| `plus_days` | Only populated for `PLUS` | Populated for `PLUS` and `PLUS_GIFT` |
+| `updated_at` | Usually reflects status changes | Also covers subsequent updates, including revocation |
+| Purchase lifecycle | Describes purchase completion and failure | Also needs to account for subscription activation and revocation |
+
+The first three are directly contradicted by the supplied DDL constraints.
+
+## 2. Missing column documentation
+
+Currently, **only 26 of the 42 PostgreSQL columns are documented** across all four CDC models.
+
+There are 11 previously undocumented columns, in addition to the five new ones.
+
+| Group | Missing columns |
+|---|---|
+| Purchase details | `description` |
+| Subscription | `plus_subscription_id`, `plus_activated_at`, `plus_expires_at`, `plus_holder_account_id` |
+| Failure handling | `failure_code` |
+| Provider costs | `provider_cost_base`, `provider_cost_fee` |
+| Network | `ip` |
+| Order retries | `order_attempt_count`, `order_next_attempt_at` |
+| Administration 🆕 | `admin_id`, `admin_comment` |
+| Revocation 🆕 | `plus_revoked_at`, `plus_revoked_by`, `plus_revoke_comment` |
+
+## 3. Missing business rules and relationships
+
+The DDL also provides useful information for analysts that we could document:
+
+- The distinction between the purchaser (`account_id`) and subscription holder (`plus_holder_account_id`).
+- The foreign key relationship with `plus_subscriptions.id`.
+- The conditions under which a purchase can have zero cost.
+- The relationship between subscription activation, expiration and revocation.
+- The requirement that all three revocation fields are populated together.
+- The relationship between provider costs and their components.
+- The distinction between `failure_code` and `failure_reason`.
+
+Some business semantics, such as retry scheduling and refund behaviour for free gifts, would benefit from confirmation against backend documentation.
+
+## 4. Affected files
+
+Two documentation files cover all four models:
+
+| File | Models |
+|---|---|
+| [source_cdc_readers.yml](gameram_dbt/models/documentation/source_cdc_readers.yml#L8712) | Debezium S3 reader |
+| [source_cdc_complete.yml](gameram_dbt/models/documentation/source_cdc_complete.yml#L14692) | History, SCD2 history, snapshot |
+
+## 5. My recommendation
+
+We could use this opportunity to bring `coin_purchase` documentation fully up to date.
+
+- Document all 16 missing columns.
+- Correct outdated business rules.
+- Update model-level descriptions and relationships.
+- Follow the repository's Russian-language documentation conventions.
+- Leave schema generation entirely to CI.
+
+**This would also give us a meaningful commit to trigger the CDC pipeline**, eliminating the need for an empty commit.
+
+A possible commit message:
+
+```text
+docs: update coin_purchase CDC documentation and business rules
+```
+
+Before implementing this, I'd like to check whether you have access to the backend documentation referenced in the repository — `back:docs/sources/coins.md` — or any additional business context about these changes.
+
+That would help us document the intended behaviour accurately.
+
+No changes have been made.
+
+
+Q:
+
+› Wonderful! I agree with your proposal. You should have access to 'back' repository, check '/workspace/back/' directory
+
+
+A:
+
+• I’ll check `/workspace/back/` for the coin purchase docs and implementation, then use that evidence to update and validate the four dbt descriptions.
+
+• The backend confirms that official gifts cost zero and create no `coin_transaction` row. It also distinguishes purchase completion from activation, and `plus_expires_at` is the activation deadline. I’ll make those distinctions explicit and document how to track transfers and revocations.
+
+• All four descriptions now cover the 42 source columns. I’ll run dbt parsing against the locally generated models and compare the YAML with `HEAD` to verify that unrelated models stayed unchanged.
+
+• The YAML comparison passed. Only the four intended models changed, and each documents all 42 fields in source order. My first test generated models before copying in the project’s handwritten overrides, which caused duplicates. I’ve rerun generation in the correct order and will confirm the final parse before committing locally.
+
+• I found the backend documentation in `/workspace/back/docs/sources/coins.md` and verified the relevant implementation.
+
+## Documentation updated
+
+Both files now cover all 42 PostgreSQL columns across all four CDC models.
+
+- [source_cdc_complete.yml](gameram_dbt/models/documentation/source_cdc_complete.yml)
+- [source_cdc_readers.yml](gameram_dbt/models/documentation/source_cdc_readers.yml)
+
+The updates include all 16 missing column descriptions, corrected business rules, relationships, and references to BACK-2668 and BACK-2680.
+
+## Important backend findings
+
+- Official gifts cost zero coins and create no `coin_transaction` record.
+- `COMPLETED` does not guarantee subscription activation.
+- `plus_expires_at` represents the activation deadline.
+- Gifts can be transferred multiple times.
+- Revocation can shorten an activated subscription by its unused gifted days.
+
+## Validation
+
+| Check | Result |
+|---|---|
+| All 42 columns documented across four models | ✅ |
+| YAML validation | ✅ |
+| dbt parse with generated CDC models | ✅ |
+| Unrelated models unchanged | ✅ |
+| Git diff checks | ✅ |
+
+The schema contracts and generated configurations remain untouched, ready for CI automation.
+
+## Git status
+
+Branch `fix/coin_purchase-schema` contains the two modified documentation files. The commit attempt failed because Git author identity is missing.
+
+**What Git author name and email should I use for this repository?** I'll configure them locally and commit the changes.
+
+
+Q:
+
+› Thanks, I review the changes and commit only after approval. It's my responcibility.
+
+
+A:
+
+• Understood. I'll leave all changes uncommitted for your review. Going forward, I'll treat committing, pushing, and creating merge requests as your responsibility unless you explicitly instruct me otherwise.
+
+The branch `fix/coin_purchase-schema` is ready for your review.
+
+
+Q:
+
+› Great! Approved, commited. After that I followed instructions for automated deploy and now I'm waiting gitlab CI/CD pipeline to finish.
+
+
+A:
+
+• Great! Once the GitLab pipeline finishes, we can:
+
+1. Review the CI-generated schema contract and CDC configuration changes.
+2. Verify that only the expected five columns were added.
+3. Check the pipeline test results.
+4. Discuss the Airflow history and SCD2 replay procedure after deployment.
+
+I'll wait for your update.
+
+
+Q:
+
+› I did most of that already, I'm waiting for deployment gitlab pipeline.
+
+
+A:
+
+• Understood. We're waiting for the GitLab deployment pipeline to finish.
+
+Once deployment succeeds, we can focus on Airflow recovery and verifying that the schema drift is resolved.
+
+
+Q:
+
+› Yes, gitlab finished, all green. Now I have to replay AF (airflow) tasksk?
+
+
+A:
+
+• Yes. According to [history_tables.md — Schema drift replay](gameram_dbt/docs/history_tables.md#L557), the next step is to replay the affected Airflow tasks.
+
+### 1. Identify the replay interval
+
+- **DAG:** `postgres_history`
+- **Table:** `coin_purchase`
+- **Start:** `2026-12-18 08:00:00 UTC`, assuming this was the first detected drift hour.
+- **End:** Latest completed hourly DAG run.
+
+### 2. Clear the affected tasks
+
+For the entire replay interval, clear the `coin_purchase` tasks responsible for:
+
+- Raw history — `postgres_history__coin_purchase`
+- SCD2 history — `postgres_history__coin_purchase__scd2`
+
+Replay must proceed chronologically, with raw history preceding SCD2 for each hour.
+
+### 3. Verify recovery
+
+- Schema contract check passes.
+- Both history layers complete successfully.
+- All five new columns appear in ClickHouse.
+- No further schema drift alerts occur.
+
+**No full refresh, manual `ALTER TABLE`, or SCD2 truncation should be necessary** for this additive schema change.
+
+Before clearing anything, I'd recommend confirming the exact Airflow task names and dependencies in the DAG implementation. We may have access to the Airflow repository under `/workspace/`.
+
+
+Q:
+
+› Replay in AF done, all green, thanks!
+
+
+A:
+
+• Great! The `public.coin_purchase` schema drift recovery is complete. ✅
+
+- Five new columns supported by CDC.
+- Documentation updated.
+- GitLab deployment successful.
+- Airflow history and SCD2 replay successful.
+
+Thanks for walking through the entire process together!
+
+
+Q:
+
+› Do we have skill for resolving similar schema drifts?
+
+
+A:
+
+• I’ll check the installed skills and repository-local workflows for schema drift guidance.
+
+• We don't currently have a dedicated skill for PostgreSQL CDC schema drift resolution.
+
+The existing [dbt-development skill](gameram_dbt/.agents/skills/dbt-development/SKILL.md) mentions schema drift briefly, but doesn't cover our end-to-end workflow.
+
+**I'd recommend creating a dedicated `cdc-schema-drift` skill** based on this session.
+
+It could cover:
+
+1. **Information gathering** — Airflow alert, PostgreSQL DDL, additional user instructions.
+2. **Branch preparation** — `fix/<table>-schema`.
+3. **Compatibility assessment** — type mappings, nullability, precision and automated generation checks.
+4. **Documentation review** — compare dbt documentation against backend documentation and implementation.
+5. **Implementation** — update documentation while leaving generated configurations to CI.
+6. **Validation** — isolated CDC generation, YAML validation and dbt parsing.
+7. **GitLab workflow** — user-controlled commits, MR with `cdc` label and deployment.
+8. **Airflow recovery** — replay interval, raw history, SCD2 and verification.
+
+It should also distinguish additive changes from potentially breaking changes requiring explicit migration.
+
+I'd suggest storing it alongside the existing project skills:
+
+```text
+gameram_dbt/.agents/skills/cdc-schema-drift/SKILL.md
+```
+
+Would you like us to create this skill together?
+
+
+Q:
+
+› I think we definetely should create such skill, this task popup periodically. I agree with your plan, with emphasis on information gathering stage (AF alert, postgresql DDL, available documentation, user instructions, etc). Also vital stage is compatibility validation, along with explicit instructions for user actions. OK?
+
+
+A:
+
+• I’ll use the skill-creator skill to build the repository-local workflow. I’ll make information gathering and compatibility checks explicit steps before any edits, and separate your GitLab and Airflow actions from the agent’s work.
+
+• The helper passed a dry run with two synthetic columns supplied out of order. It regenerated the CDC config and models in a temporary directory, checked the column order and nullability, and passed `dbt parse`. I’ll now test cases that should stop the workflow, including mixed changes and unsupported timestamp precision.
+
+• Created the **`cdc-schema-drift`** skill alongside the existing dbt skills.
+
+### Workflow
+
+| Stage | Responsibility |
+|---|---|
+| Information gathering | Collect Airflow alert, DDL, documentation, backend implementation and user instructions |
+| Compatibility validation | Verify types, precision, nullability, mappings and automated generation |
+| Documentation | Identify missing fields and outdated business rules |
+| Implementation | Prepare agreed changes and validate them |
+| GitLab deployment | Provide explicit instructions for your review, commit, MR and deployment |
+| Airflow recovery | Guide replay, chronological ordering and verification |
+
+### Built-in validation
+
+I also created a reusable Python helper that simulates CDC generation in an isolated temporary directory without modifying the working tree.
+
+| Test | Result |
+|---|---|
+| Skill structure validation | ✅ |
+| Compatible nullable additions | ✅ |
+| CDC generation and dbt parsing | ✅ |
+| Reject mixed schema changes | ✅ |
+| Reject unsupported timestamp precision | ✅ |
+| Detect existing columns | ✅ |
+| Flag non-nullable additions | ✅ |
+
+### Created files
+
+- [SKILL.md](gameram_dbt/.agents/skills/cdc-schema-drift/SKILL.md)
+- [check_additions.py](gameram_dbt/.agents/skills/cdc-schema-drift/scripts/check_additions.py)
+- [openai.yaml](gameram_dbt/.agents/skills/cdc-schema-drift/agents/openai.yaml)
+
+### Future usage
+
+You can start a session with:
+
+> Use `$cdc-schema-drift`. I received the following Airflow alert. I'll provide additional information in subsequent messages.
+
+The skill explicitly instructs the agent to wait until you finish providing information and preserves your ownership of commits, pushes, merge requests and Airflow operations.
+
+**All three files are uncommitted on `main`, ready for your review.**
+
+
+Q:
+
+› By the way, the schema drift could contain not one but few tables sometimes. Can we support this scenario?
+
+
+A:
+
+• I’ll use the skill-creator skill to extend the workflow and helper for multiple tables, including cases where one table needs a migration and the others have routine additions.
+
+• The two-table simulation passed across `public` and `config_service`. The helper verified that exactly the two expected configs changed. I’ll check single-table compatibility and make sure the skill gives separate replay instructions when tables started drifting at different hours.
+
+
+Q:
+
+› Most of the time we have added columns, so it is a 'happy path'
+
+
+A:
+
+• Agreed. I've updated the skill to treat **added columns across one or multiple tables as the happy path**.
+
+### Default workflow
+
+1. Collect all Airflow alerts, corresponding DDLs and additional instructions.
+2. Validate compatibility for each table.
+3. Run one combined CDC generation simulation.
+4. Update affected documentation.
+5. Prepare changes for one branch and one `cdc`-labelled MR.
+6. Provide table-specific Airflow replay instructions.
+
+The skill will maintain a summary like this:
+
+| Table | Added columns | Compatibility | Replay from (UTC) |
+|---|---:|---|---|
+| `public.coin_purchase` | 5 | ✅ Compatible | 08:00 |
+| `public.coin_transaction` | 2 | ✅ Compatible | 10:00 |
+
+If any table contains potentially breaking changes, the skill will flag it separately and investigate before recommending deployment.
+
+### Validation completed
+
+- ✅ Single-table simulation
+- ✅ Multi-table simulation across different PostgreSQL schemas
+- ✅ Detection of incompatible changes within a batch
+- ✅ Duplicate table detection
+- ✅ Skill structure validation
+
+Everything remains uncommitted for your review.
+
+
+Q:
+
+› Great! Could you move it to a new branch named 'feature/cdc-schema-drift-skill'?
+
+
+A:
+
+• I’ll create the branch and verify that all three skill files are there and still uncommitted.
+
+• Created and switched to `feature/cdc-schema-drift-skill` from `main`.
+
+All three skill files are preserved, unstaged and uncommitted, ready for your review.
+
+
+Q:
+
+› Approved, commited. Thanks, very productive session!
+
+
+A:
+
+• You're welcome! A productive session indeed.
+
+- ✅ Resolved `coin_purchase` schema drift.
+- ✅ Updated documentation for all 42 columns.
+- ✅ Successfully deployed and replayed Airflow tasks.
+- ✅ Created a reusable, multi-table `cdc-schema-drift` skill.
+
+Next time a similar alert appears, we have a tested workflow ready to use.
+
+
+Q:
+
+› Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to find today’s conversation and export it.
