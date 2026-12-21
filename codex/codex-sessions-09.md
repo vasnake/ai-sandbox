@@ -1218,3 +1218,3243 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to export today’s conversation and verify the first and last messages.
+
+## 2026-12-21 airflow schedule
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the branch and work notes for any changes since Friday.
+
+• Hi! We're working on **MLDE-183 — Airflow schedule balancing**.
+
+### Progress
+
+| Layer | Reviewed |
+|---|---:|
+| Infrastructure | 6/6 ✅ |
+| Bronze | 5/5 ✅ |
+| Silver | 7/7 ✅ |
+| Gold | 1/17 |
+| **Total** | **19/35** |
+
+Last Friday, we completed `common_metrics`. Changes are committed, and the working tree is clean.
+
+### Pending scheduling decisions
+
+We reserved the 05:00–06:00 UTC window for:
+
+| DAG | Current | Proposed |
+|---|---|---|
+| `entities` | 00:15 | 05:35 |
+| `common_metrics` | 00:15 | 05:40 |
+
+We postponed these moves until we review their downstream DAGs and consider ClickHouse memory consumption.
+
+### Next DAGs
+
+1. **`chats__daily`** — 04:20 UTC.
+2. `marts__analytics` — 03:20 UTC.
+
+Ready for `chats__daily` statistics.
+
+
+Q:
+
+› DAG chats__daily, deployed version stats: '''
+Total Tasks	7
+ExternalTaskSensors	4
+DbtRunLocalOperators	3'''; '''
+Max Run Duration	00:06:44
+Mean Run Duration	00:04:39
+Min Run Duration	00:02:19
+'''
+
+
+A:
+
+• I’ll check the four upstream waits, trace any downstream consumers, and apply `prep` while keeping the current schedule for review.
+
+• I found a timing issue in the profile wait. The current 04:20 run targets 03:10 on the following logical day, but the dashboard SQL excludes that day’s profiles. I’ll preserve the current target in `prep` and flag the previous day’s 23:10 run as a separate proposed change.
+
+• ### `chats__daily` — Gold
+
+Applied `prep`, preserving the existing schedule.
+
+### Execution profile
+
+| Run duration | Observed |
+|---|---:|
+| Minimum | 00:02:19 |
+| Mean | 00:04:39 |
+| Maximum | 00:06:44 |
+
+The current branch matches the deployed version — seven tasks.
+
+### Dependencies
+
+| Upstream DAG | Sensors | Target |
+|---|---:|---|
+| `events__hourly` | 2 | All 24 hours of chat and message events |
+| `dimensions__hourly` | 1 | User profile history |
+| `entities` | 1 | User sessions |
+
+No downstream Airflow DAGs identified.
+
+### Interesting finding
+
+The profile sensor currently targets **03:10 UTC on the following logical day**.
+
+However, `direct_chats_dashboard.sql` explicitly excludes profile records from that day. I suggest targeting **23:10 of the processing date**, independently of the DAG start time.
+
+### Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule | 04:20 | **06:40** |
+| DAG timeout | 4 hours | **20 min** |
+| External sensor timeout | 60–120 min | **10 min** |
+| dbt execution timeout | 2 hours | **10 min** |
+| dbt retries | 3 | 3 |
+| dbt retry delay | 5 min | **2 min** |
+| Max active tasks | 4 | 4 |
+| Max active runs | 1 | 1 |
+| Catchup | True | True |
+
+The 06:40 slot allows ample time after the proposed 05:35 `entities` start and precedes `clickhouse__kafka_staging` at 06:50.
+
+One consideration from our earlier ClickHouse investigation — `direct_chats_dashboard` reached **4.59 GiB** of memory consumption. We should avoid overlapping it with heavier daily models.
+
+Only `prep` has been applied. All 11 focused tests passed.
+
+
+Q:
+
+› Interesting, lets fix profile sensor first. We should target last hour partition on the date of 'Data interval start' of chats__daily.
+
+
+A:
+
+• I’ll anchor the profile wait to hour 23 of `chats__daily`’s `data_interval_start` date and use the shared `dimensions__hourly` minute. I’ll test it across midnight and with a different chat schedule.
+
+• Fixed. `wait__user_profile` now targets **hour 23 of the `data_interval_start` date**, independently of the `chats__daily` schedule.
+
+For example, with `data_interval_start` on December 31:
+
+| | Profile logical date |
+|---|---|
+| Before | January 1, 03:10 |
+| After | December 31, 23:10 |
+
+Reused our existing `profile_run_dates()` helper to preserve compatibility with historical `:00` runs.
+
+Schedule and timeouts remain unchanged. All 12 focused tests passed.
+
+Ready for review.
+
+
+Q:
+
+› Good, thanks. Show me the evidence that direct_chats_dashboard use only user profiles from previous day
+
+
+A:
+
+• I’ll check the dashboard SQL and the dates Airflow passes to dbt to distinguish “only the previous day” from “up to and including the previous day.”
+
+• More precisely, `direct_chats_dashboard` uses user profiles **up to and including the processing date**, including older historical profiles.
+
+Here's the evidence from the source code.
+
+### 1. Airflow passes the processing interval
+
+[`chats__daily.py`, lines 90–97](airflow/dags/dwh/chats__daily.py#L90)
+
+```python
+dbt_vars={
+    "date_start": "{{ ds }}",
+    "date_end": "{{ macros.ds_add(ds, 1) }}",
+},
+```
+
+For a scheduled run on December 21, 2026:
+
+| Variable | Value |
+|---|---|
+| `date_start` | 2026-12-20 |
+| `date_end` | 2026-12-21 |
+
+### 2. dbt defines the upper boundary
+
+[`direct_chats_dashboard.sql`, lines 29–34](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/chats/direct_chats_dashboard.sql#L29)
+
+```sql
+toDate('{{ var('date_start') }}') as interval_start_date,
+toDate('{{ var('date_end') }}') as interval_end_date,
+interval_start_date - toIntervalDay(CHAT_WINDOW_DAYS) as affected_initiated_start_date,
+interval_end_date as source_end_date,
+```
+
+### 3. User profiles are explicitly filtered
+
+[Lines 105–121](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/chats/direct_chats_dashboard.sql#L105)
+
+```sql
+from {{ ref('user_profile_history') }}
+
+where
+    execution_date < source_end_date
+    and account_id > 0
+    and not is_tombstone
+```
+
+The decisive condition is:
+
+```sql
+execution_date < '2026-12-21'
+```
+
+### 4. Profiles are resolved as of chat initiation
+
+[Lines 239–250](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/chats/direct_chats_dashboard.sql#L239) further restrict profile selection to the latest available profile at or before each chat's initiation timestamp.
+
+### Conclusion
+
+| Profile partition | Eligible for processing |
+|---|---|
+| December 19, 23:00 | Yes |
+| December 20, 00:00 | Yes |
+| December 20, 23:00 | Yes |
+| December 21, 00:00 | No |
+| December 21, 03:00 | No |
+
+Therefore, **December 20, hour 23 is the latest potentially required partition**. Our sensor fix targeting `dimensions__hourly` at December 20, 23:10 UTC is justified.
+
+
+Q:
+
+› Great, got it!
+
+
+A:
+
+• Great! The profile sensor fix is ready for review. Once approved, we can proceed with the `chats__daily` schedule and timeout adjustments.
+
+
+Q:
+
+› OK, lets discuss chats__daily schedule. I think it should start 10 minutes after 'entities' in upstream. 10 minutes because entities should have time to finish. You thinking differently?
+
+
+A:
+
+• I agree. **05:45 UTC** looks reasonable.
+
+My earlier suggestion of 06:40 was primarily intended to distribute daily workloads across the low-activity window.
+
+Given that `entities` now contains only `user_sessions`, which takes under two minutes, a ten-minute offset provides a reasonable buffer.
+
+Moreover, `chats__daily` can execute its first two dbt models independently of `entities`. Only `direct_chats_dashboard` requires user sessions.
+
+| DAG | Proposed start (UTC) |
+|---|---|
+| `entities` | 05:35 |
+| `common_metrics` | 05:40 |
+| `chats__daily` | 05:45 |
+
+My only consideration is overlapping ClickHouse workloads with `common_metrics`. Given the observed 4.59 GiB dashboard query, I would monitor memory consumption after deployment.
+
+Otherwise, I'm comfortable with 05:45.
+
+
+Q:
+
+› OK, lets try it this way
+
+
+A:
+
+• I’ll check the current branch and apply the ten-minute offset. I’ll also verify the downstream waits so the new timing doesn’t leave `marts__analytics` waiting past its timeout.
+
+• Moved `chats__daily` to **05:45 UTC**.
+
+Verified that its session sensor will automatically use the ten-minute offset once `entities` moves to 05:35. For now, `entities` and `common_metrics` remain at 00:15 pending coordinated rescheduling.
+
+All 12 focused tests passed. Rollout notes updated, including the potential catchup replay.
+
+Ready for review.
+
+
+Q:
+
+› To answer your question: Set chats__daily to 05:45 now and move the other DAGs together during marts__analytics review.
+
+
+A:
+
+• I’ll record that decision and verify that the pending change is limited to `chats__daily`.
+
+• Confirmed and recorded. Only `chats__daily` moves to **05:45 UTC** now.
+
+We'll coordinate `entities`, `common_metrics`, and `marts__analytics` during the `marts__analytics` review.
+
+
+Q:
+
+› OK, approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the Gold checklist before we move on to `marts__analytics`.
+
+• Verified commit `a5896a63`. Working tree clean, notes updated.
+
+**Gold progress: 2/17 reviewed.**
+
+Next is **`marts__analytics`**, currently scheduled daily at 03:20 UTC. We'll also coordinate the pending schedule changes for `entities` and `common_metrics`.
+
+
+Q:
+
+› wait a sec, what about other 'preliminary recommendations'? We implemented only schedule change, but other parameters left untouched
+
+
+A:
+
+• I treated the schedule approval as completion of the whole review. That was premature. I’ll apply the remaining timeout and retry recommendations to `chats__daily` and verify the effective settings on all seven tasks.
+
+• You're right, I prematurely marked the review complete. The remaining recommendations are now implemented.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| DAG timeout | 4 hours | **20 min** |
+| External sensor timeout | 60–120 min | **10 min** |
+| dbt execution timeout | 2 hours | **10 min** |
+| dbt retry delay | 5 min | **2 min** |
+| dbt retries | 3 | 3 |
+| Max active tasks | 4 | 4 |
+| Max active runs | 1 | 1 |
+| Catchup | True | True |
+
+The shared profile sensor retains its original default for other DAGs.
+
+All seven task settings verified locally. Twelve focused tests passed.
+
+Ready for review.
+
+
+Q:
+
+› OK, thanks. Approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the Gold checklist to include both the schedule and timeout changes.
+
+• Verified commit `2f75e12d`. Working tree clean, notes updated.
+
+**Gold progress: 2/17 completed.**
+
+Next is **`marts__analytics`**, scheduled daily at 03:20 UTC.
+
+We'll also revisit the pending `entities` and `common_metrics` schedules and the ClickHouse memory collision with `moderation__daily`.
+
+
+Q:
+
+› DAG marts__analytics, deployed version stats: '''
+Total Tasks	25
+Total Task Groups	3
+ExternalTaskSensors	14
+DbtRunLocalOperators	11
+'''; '''
+Max Run Duration	00:27:07
+Mean Run Duration	00:15:27
+Min Run Duration	00:09:01
+'''. We should be careful with tasks '''
+users_push_statistics
+audience_daily
+push_dashboard_events
+''', they periodically fail and success only on next retry, up to 4 retries.
+Especially task users_push_statistics which fails almost every day with messages like: '''
+03:38:33    Database Error in model users_push_statistics (models/marts/analytics/users_push_statistics.sql)
+  Code: 241.
+  DB::Exception: (total) memory limit exceeded: would use 26.09 GiB (attempt to allocate chunk of 637.39 MiB), current RSS: 26.67 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Waiting timeout for memory to be freed is reached: While executing FillingRightJoinSide. Stack trace:
+
+03:31:28    Database Error in model users_push_statistics (models/marts/analytics/users_push_statistics.sql)
+  Code: 241.
+  DB::Exception: (total) memory limit exceeded: would use 12.39 GiB (attempt to allocate chunk of 4.06 MiB), current RSS: 27.74 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Query was selected to stop by OvercommitTracker: While executing FillingRightJoinSide. Stack trace:
+
+03:24:52    Database Error in model users_push_statistics (models/marts/analytics/users_push_statistics.sql)
+  Code: 241.
+  DB::Exception: (total) memory limit exceeded: would use 13.00 GiB (attempt to allocate chunk of 4.31 MiB), current RSS: 27.70 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Query was selected to stop by OvercommitTracker: While executing ArrayJoinTransform. Stack trace:
+'''
+
+
+A:
+
+• I’ll trace which of the three heavy models can run together, check their retry settings, and compare the failure times with other scheduled work. I’ll keep `prep` separate from any changes to concurrency or scheduling.
+
+• All three heavy models can overlap, and `moderation__daily` starts at the same minute. I also found that `users_push_statistics` expands each profile row into seven daily rows. That makes the array expansion worth investigating, but the error messages alone can’t tell us which other queries were running during each failure.
+
+• ### `marts__analytics` — Gold
+
+Applied `prep`, preserving the existing schedule.
+
+This DAG deserves particular attention because of its ClickHouse memory consumption.
+
+### 1. Memory pressure
+
+Combining your new evidence with our previous ClickHouse investigation:
+
+| dbt model | Observed peak memory |
+|---|---:|
+| `users_push_statistics` | 13.88 GiB |
+| `audience_daily` | 12.87 GiB |
+| `push_dashboard_events` | 8.19 GiB |
+| `direct_chat_victims` (moderation) | 17.16 GiB |
+| **ClickHouse server limit** | **27.69 GiB** |
+
+These are individual query peaks. Their simultaneous consumption remains unknown.
+
+There are two concurrency problems:
+
+- **Inside the DAG** — all three heavy models belong to independent task groups and can overlap.
+- **Between DAGs** — `moderation__daily` starts at exactly the same time, 03:20 UTC. We've previously confirmed a memory failure during overlap between `direct_chat_victims` and `users_push_statistics`.
+
+### 2. Why `users_push_statistics` is particularly expensive
+
+Looking at its [dbt model](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/users_push_statistics.sql#L490), I found this:
+
+```sql
+arrayMap(x -> query_date - x, range(7)) as date_interval
+```
+
+followed by:
+
+```sql
+array join date_interval
+```
+
+This expands every input profile row into seven rows. The model also contains several joins.
+
+That is consistent with the reported `ArrayJoinTransform` and `FillingRightJoinSide` errors. I've recorded this as **OPT-17** for future investigation.
+
+### 3. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule | 03:20 | **06:35** |
+| DAG timeout | Unlimited | **90 min** |
+| Max active tasks | 6 | **1** |
+| Max active runs | 1 | 1 |
+| External sensor timeout | 60–120 min | **20 min** |
+| dbt execution timeout | Unlimited | **15 min** |
+| dbt retries | 3 | 3 |
+| dbt retry delay | 5 min | **5 min** |
+| Catchup | True | True |
+
+**The most important recommendation is `max_active_tasks=1`.**
+
+This is deliberately conservative. It serializes all dbt models within this DAG, eliminating their mutual execution overlap. It will also serialize sensor execution, although the sensors use reschedule mode.
+
+I'd retain the five-minute retry delay here because of the recurring memory failures.
+
+Incidentally, the current branch defines three dbt retries, meaning four total attempts.
+
+### 4. Proposed coordinated schedule
+
+| DAG | Start (UTC) |
+|---|---:|
+| `entities` | 05:35 |
+| `common_metrics` | 05:40 |
+| `chats__daily` | 05:45 |
+| `marts__analytics` | 06:35 |
+
+We should also review the two push-related profile sensors before moving this DAG. I found a similar timing issue to the one we just fixed in `chats__daily`, although the two push models have different data requirements.
+
+Only `prep` has been implemented. All 25 tasks and 14 upstream sensor targets were verified locally. Twelve related tests passed.
+
+
+Q:
+
+› in your analisys you forgot to show up and downstream dependencies, don't you?
+
+
+A:
+
+• Yes, I omitted the dependency summary. Here it is.
+
+### Upstream dependencies
+
+| DAG | Sensors | Schedule (UTC) | Layer |
+|---|---:|---|---|
+| `events__hourly` | 4 | :00 | Bronze |
+| `postgres_history` | 4 | :00 | Bronze |
+| `dimensions__hourly` | 3 | :10 | Silver |
+| `common_metrics` | 2 | 00:15 | Gold |
+| `moderation__daily` | 1 | 03:20 | Gold |
+| **Total** | **14** | | |
+
+### Dependencies by task group
+
+| Task group | Upstream dependencies |
+|---|---|
+| `build_users_push_statistics__tg` | `events__hourly`, `postgres_history`, `dimensions__hourly`, `common_metrics` |
+| `build_push_dashboard_events__tg` | `events__hourly`, `dimensions__hourly` |
+| `build_audience_board__tg` | `postgres_history`, `dimensions__hourly`, `common_metrics`, `moderation__daily` |
+
+### Downstream dependencies
+
+**No active downstream Airflow DAGs identified.** This is a terminal Gold DAG.
+
+### Scheduling implications
+
+Two dependencies require particular attention:
+
+- `common_metrics` — both sensors wait for `run__common_metrics`, the final task of that DAG.
+- `moderation__daily` — the audience group waits for `run__permanent_banned_users`, currently through `execution_delta=timedelta(0)`.
+
+This means we should coordinate the schedule of `moderation__daily` as well. Especially given its heavy `direct_chat_victims` model and the previously confirmed ClickHouse memory collision.
+
+I'd suggest collecting `moderation__daily` statistics before finalizing the schedule for this group of DAGs.
+
+
+Q:
+
+› ok, let me collect moderation__daily stats
+
+
+A:
+
+• Sure, I'll wait. Task counts, run durations and individual timings for `permanent_banned_users` and `direct_chat_victims` would be particularly useful.
+
+
+Q:
+
+› DAG moderation__daily, deployed version stats:
+'''
+Total Tasks	8
+Total Task Groups	2
+ExternalTaskSensors	5
+DbtRunLocalOperators	3
+'''; '''
+Max Run Duration	00:18:40
+Mean Run Duration	00:08:42
+Min Run Duration	00:00:43
+''';
+Long runs are happening when (frequently enough) the task direct_chat_victims fail with messages like:
+'''
+03:26:32    Database Error in model direct_chat_victims (models/marts/analytics/moderation/direct_chat_victims.sql)
+  Code: 241.
+  DB::Exception: (total) memory limit exceeded: would use 25.72 GiB (attempt to allocate chunk of 128.48 MiB), current RSS: 27.67 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Query was selected to stop by OvercommitTracker: While executing FillingRightJoinSide. Stack trace:
+
+03:31:25    Database Error in model direct_chat_victims (models/marts/analytics/moderation/direct_chat_victims.sql)
+  Code: 241.
+  DB::Exception: (total) memory limit exceeded: would use 25.75 GiB (attempt to allocate chunk of 4.11 MiB), current RSS: 28.44 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Query was selected to stop by OvercommitTracker: While executing MergeTreeSelect(pool: ReadPool, algorithm: Thread). Stack trace:
+
+03:24:50    Database Error in model direct_chat_victims (models/marts/analytics/moderation/direct_chat_victims.sql)
+  Code: 241.
+  DB::Exception: (total) memory limit exceeded: would use 25.87 GiB (attempt to allocate chunk of 128.49 MiB), current RSS: 28.34 GiB, maximum: 27.69 GiB. OvercommitTracker decision: Query was selected to stop by OvercommitTracker: While executing FillingRightJoinSide. Stack trace:
+'''
+
+
+A:
+
+• I’ll trace both moderation task groups and their consumers, then compare the failure times with `marts__analytics`. I’ll apply `prep` and keep the schedule unchanged for review.
+
+• The `marts__analytics` sensor waits only for `permanent_banned_users`. That lets its heavy models start while `direct_chat_victims` is still running. I also confirmed the same profile-date issue we fixed in `chats__daily`, and a separate risk for empty compaction hours.
+
+• ### `moderation__daily` — Gold
+
+Applied `prep`, preserving the existing schedule.
+
+### 1. Execution profile
+
+| Run duration | Observed |
+|---|---:|
+| Minimum | 00:00:43 |
+| Mean | 00:08:42 |
+| Maximum | 00:18:40 |
+
+The difference between minimum and maximum durations is consistent with the reported memory failures and retries.
+
+### 2. Upstream dependencies
+
+| DAG | Sensors | Schedule (UTC) | Layer |
+|---|---:|---|---|
+| `compactions` | 2 | :01 | Bronze |
+| `events__hourly` | 2 | :00 | Bronze |
+| `dimensions__hourly` | 1 | :10 | Silver |
+
+### 3. Downstream dependencies
+
+| DAG | Schedule (UTC) | Required task |
+|---|---|---|
+| `marts__analytics` | 03:20 | `run__permanent_banned_users` |
+
+This is particularly important. Once `permanent_banned_users` completes, both `direct_chat_victims` and the audience processing pipeline can proceed concurrently.
+
+### 4. ClickHouse memory pressure
+
+We now have strong evidence supporting schedule separation.
+
+| Model | Observed peak memory |
+|---|---:|
+| `direct_chat_victims` | 17.16 GiB |
+| `users_push_statistics` | 13.88 GiB |
+| `audience_daily` | 12.87 GiB |
+| `push_dashboard_events` | 8.19 GiB |
+| **Server limit** | **27.69 GiB** |
+
+Your latest errors reinforce our earlier findings. The reported failure times are particularly interesting:
+
+| `direct_chat_victims` | `users_push_statistics` |
+|---|---|
+| 03:24:50 | 03:24:52 |
+| 03:26:32 | — |
+| 03:31:25 | 03:31:28 |
+
+Without dates, we cannot confirm these particular failures happened together. However, our previous ClickHouse investigation already confirmed an actual collision between these models.
+
+I've recorded the SQL optimization opportunity as **OPT-18**.
+
+### 5. Two additional issues
+
+**Profile sensor**
+
+We have the same issue previously fixed in `chats__daily`. The current sensor targets 02:10 of the following day, while [direct_chat_victims.sql](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/moderation/direct_chat_victims.sql#L77) explicitly filters profiles using:
+
+```sql
+execution_date < interval_end_date
+```
+
+We should reuse `last_daily_profile_run_date()`.
+
+**Empty Kafka partitions**
+
+The two compaction sensors still require successful Spark watches for all 24 hours. An explicitly empty partition can therefore cause a timeout, just like the problem we fixed in `compactions_daily_sensors`.
+
+### 6. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule | 03:20 | **05:05** |
+| DAG timeout | 4 hours | **30 min** |
+| External sensor timeout | 60–120 min | **10 min** |
+| dbt execution timeout | 2 hours | **10 min** |
+| dbt retries | 3 | 3 |
+| dbt retry delay | 5 min | 5 min |
+| Max active tasks | 6 | **2** |
+| Max active runs | 1 | 1 |
+| Catchup | True | True |
+
+### 7. Proposed coordinated schedule
+
+| DAG | Start (UTC) | Observed max duration |
+|---|---:|---:|
+| `moderation__daily` | **05:05** | 18:40 |
+| `entities` | **05:35** | <2 min for dbt |
+| `common_metrics` | **05:40** | 38:30 |
+| `chats__daily` | **05:45** | 06:44 |
+| `marts__analytics` | **06:40** | 27:07 |
+
+This gives us **95 minutes of separation** between the two DAGs responsible for the confirmed memory collision. It also leaves 30 minutes between moderation and the session pipeline.
+
+The remaining consideration is competition with hourly Bronze workloads at 05:05.
+
+Only `prep` has been implemented. All eight tasks and their dependencies were verified locally. Five focused tests passed.
+
+
+Q:
+
+› Wow, you bring up a lot of important points, lets discuss them one-by-one. To do so we need a list of those items
+
+
+A:
+
+• Let's establish a discussion checklist covering both `moderation__daily` and `marts__analytics`.
+
+| # | Topic | Decision needed |
+|---:|---|---|
+| 1 | Empty Kafka partitions | How to handle skipped compactions in `moderation__daily` |
+| 2 | Profile sensor in `moderation__daily` | Target the last hourly partition of the processing date |
+| 3 | Profile sensors in `marts__analytics` | Determine the correct profile partition for each push model |
+| 4 | ClickHouse memory pressure | Prevent overlap between heavy models across DAGs |
+| 5 | Internal concurrency in `marts__analytics` | Serialize heavy models while preserving useful parallelism |
+| 6 | Internal concurrency in `moderation__daily` | Choose an appropriate `max_active_tasks` |
+| 7 | Coordinated daily schedule | Finalize start times for all five related DAGs |
+| 8 | Execution timeouts | Set DAG, sensor and dbt timeouts |
+| 9 | Retry policy | Determine retry counts and delays for memory-intensive models |
+| 10 | Schedule refactoring | Shared schedule modules and downstream execution deltas |
+| 11 | Future SQL optimizations | Review and document OPT-17 and OPT-18 |
+| 12 | Rollout considerations | Catchup, historical runs, partition alignment and deployment order |
+
+I'd suggest following this order, resolving individual dependencies before finalizing schedules and resource limits.
+
+Let's start with **#1 — Empty Kafka partitions**.
+
+
+Q:
+
+› Great list, thanks! OK, topic #1, more details please
+
+
+A:
+
+• I’ll check whether both moderation topics already have daily completion checks and whether `post_moderations` can use them safely.
+
+• ## #1 — Empty Kafka partitions
+
+There is an interesting opportunity here. **We already have an implementation that solves this problem**, in `compactions_daily_sensors`.
+
+### 1. Current implementation
+
+`moderation__daily` uses two `ExternalTaskSensor` instances to check hourly compactions.
+
+| Kafka topic | Target task | Required executions |
+|---|---|---:|
+| `modify-post` | `watch_step_compaction` | 24 |
+| `post-moderation-events` | `watch_step_compaction` | 24 |
+
+Each sensor checks all 24 logical dates using `get_hourly_execution_dates()`.
+
+The problem occurs when even one hourly partition is empty.
+
+| Hour | Spark watch | `_EMPTY` creation | Current interpretation |
+|---|---|---|---|
+| 00 | Success | Skipped | ✅ Ready |
+| 01 | Success | Skipped | ✅ Ready |
+| 02 | Skipped | Success | ❌ Waiting |
+| 03–23 | Success | Skipped | ✅ Ready |
+
+The sensor sees only 23 successful executions out of 24. It continues waiting until its two-hour timeout.
+
+This is a potential failure scenario. We haven't established how frequently it actually occurs for these two topics.
+
+### 2. Existing solution
+
+Both topics are already covered by [`compactions_daily_sensors`](airflow/dags/batch/imports/compaction_daily_sensors_dag.py#L50).
+
+And we have already implemented `CompactionPartitionSensor`, which correctly distinguishes successful, empty, pending and failed partitions.
+
+Therefore, the current dependency graph contains duplicated checks:
+
+```text
+compactions
+    ├── compactions_daily_sensors
+    │       └── games_metrics
+    │
+    └── moderation__daily
+```
+
+We could change it to:
+
+```text
+compactions
+    └── compactions_daily_sensors
+            ├── games_metrics
+            └── moderation__daily
+```
+
+### 3. Possible solutions
+
+| Option | Description | Assessment |
+|---|---|---|
+| **1** | Reuse `compactions_daily_sensors` | Recommended |
+| 2 | Implement multi-hour empty partition handling directly in `moderation__daily` | Duplicates functionality, related to OPT-16 |
+| 3 | Accept both `success` and `skipped` states in existing sensors | Unsafe because `_EMPTY` creation could fail |
+
+### 4. Option 1 — Implementation details
+
+We already have two similarly named helpers in [`compactions.py`](airflow/dags/extentions/sensors/compactions.py).
+
+| Helper | Upstream DAG |
+|---|---|
+| `get_daily_compaction_sensor()` | `compactions` |
+| `get_compaction_daily_sensor()` | `compactions_daily_sensors` |
+
+We would replace the first with the second, calculating the execution delta from the shared schedule constants.
+
+Each sensor would wait for its respective task:
+
+```text
+wait_daily__compaction__modify-post__tg.wait_end
+wait_daily__compaction__post-moderation-events__tg.wait_end
+```
+
+Importantly, **we would wait only for these two topics**. Failures in unrelated topics would not directly block them.
+
+### 5. Benefits and considerations
+
+**Benefits**
+
+- Correct handling of empty partitions.
+- Reuse of existing, tested functionality.
+- Reduction from 48 upstream task instances checked to two.
+- No additional Airflow tasks.
+- Consistent dependency management with `games_metrics`.
+
+**Considerations**
+
+- Introduces a dependency on `compactions_daily_sensors`.
+- Historical backfills require corresponding daily sensor runs.
+- The daily sensor helper currently waits until timeout on upstream failure. We should consider explicitly handling `failed` and `upstream_failed` states here as well.
+- The two helpers have confusingly similar names, worth recording for future cleanup.
+
+The schedule dependency is comfortable:
+
+| DAG | Proposed start |
+|---|---|
+| `compactions_daily_sensors` | 00:35 |
+| `moderation__daily` | 05:05 |
+
+That gives us 4 hours and 30 minutes of separation.
+
+**My recommendation is Option 1.** It also keeps the more substantial sensor optimization within our future OPT-16 task.
+
+No code changes yet.
+
+
+Q:
+
+› I too like option 1, but before we decide, lets think about
+
+
+A:
+
+• Sure, let's think it through before deciding. What's on your mind?
+
+
+Q:
+
+› oops, not yet
+
+
+A:
+
+• No problem, I'll wait.
+
+
+Q:
+
+› I too like option 1, but before we decide, lets think about 'get_daily_compaction_sensor'. You mentioned that for one day of topic data we need 24 executions, but I have a log from airflow that show only one execution: '''[2026-12-21, 03:20:51 UTC] {baseoperator.py:416} WARNING - ExternalTaskSensor.execute cannot be called outside TaskInstance!
+[2026-12-21, 03:20:51 UTC] {external_task.py:258} INFO - Poking for tasks ['compaction__modify-post__tg.watch_step_compaction'] in dag compactions on 2026-12-20T00:15:00+00:00,2026-12-20T01:15:00+00:00,2026-12-20T02:15:00+00:00,2026-12-20T03:15:00+00:00,2026-12-20T04:15:00+00:00,2026-12-20T05:15:00+00:00,2026-12-20T06:15:00+00:00,2026-12-20T07:15:00+00:00,2026-12-20T08:15:00+00:00,2026-12-20T09:15:00+00:00,2026-12-20T10:15:00+00:00,2026-12-20T11:15:00+00:00,2026-12-20T12:15:00+00:00,2026-12-20T13:15:00+00:00,2026-12-20T14:15:00+00:00,2026-12-20T15:15:00+00:00,2026-12-20T16:15:00+00:00,2026-12-20T17:15:00+00:00,2026-12-20T18:15:00+00:00,2026-12-20T19:15:00+00:00,2026-12-20T20:15:00+00:00,2026-12-20T21:15:00+00:00,2026-12-20T22:15:00+00:00,2026-12-20T23:15:00+00:00 ...
+[2026-12-21, 03:20:51 UTC] {logging_mixin.py:190} WARNING - /usr/local/airflow/.local/lib/python3.11/site-packages/airflow/utils/session.py:97 DeprecationWarning: This method is deprecated and will be removed in future.
+[2026-12-21, 03:20:51 UTC] {base.py:336} INFO - Success criteria met. Exiting.'''. So, how many executions we need to consider here?
+
+
+A:
+
+• You're right to question this. My wording was imprecise.
+
+**There is one sensor execution per topic, checking 24 upstream task instances in a single poke.**
+
+Your log demonstrates exactly this:
+
+```text
+03:20:51 — Poking for tasks [...] on [24 logical dates]
+03:20:51 — Success criteria met. Exiting.
+```
+
+Airflow's `ExternalTaskSensor` performs an aggregated database query and compares the number of successful task instances with the number of requested logical dates.
+
+### Comparison of implementations
+
+| Parameter | `moderation__daily` | `compactions_daily_sensors` |
+|---|---:|---:|
+| Sensors per topic | 1 | 24 |
+| Upstream hours checked | 24 | 24 |
+| Minimum sensor executions per topic | 1 | 24 |
+| Minimum database queries per topic | 1 | 24 |
+| Handles empty partitions | No | Yes |
+
+Assuming all dependencies are satisfied on the first poke.
+
+### Implications
+
+The existing `get_daily_compaction_sensor()` is already quite efficient. Switching to Option 1 would provide negligible performance improvement for `moderation__daily` itself.
+
+Its main benefits remain centralized dependency management and correct empty-partition handling.
+
+However, this raises an interesting alternative: **could we extend `CompactionPartitionSensor` to check all 24 hours in a single database query, while preserving correct empty-partition handling?**
+
+That would combine the advantages of both implementations and potentially reduce `compactions_daily_sensors` from 384 sensors to 16 — exactly our OPT-16 proposal.
+
+The question is whether we want to address that optimization now or leave it for the dedicated optimization task.
+
+
+Q:
+
+› Exactly! Right now I want to know how we could handle empty partitions in case of 'get_daily_compaction_sensor'? Is there elegant solution for this problem?
+
+
+A:
+
+• Yes! I think we have an elegant solution here, using our existing `CompactionPartitionSensor` with a relatively small modification.
+
+### 1. Current limitation
+
+Our implementation explicitly expects a single logical date:
+
+```python
+(logical_date,) = self._get_dttm_filter(context)
+```
+
+And retrieves the states of both compaction branches for that date.
+
+However, `ExternalTaskSensor` already supports multiple logical dates. We could leverage that functionality.
+
+### 2. Proposed solution
+
+Generalize `CompactionPartitionSensor` to support **one or multiple logical dates**.
+
+Instead of querying two task instances for one hour, retrieve all 48 task instances for 24 hours in a single database query.
+
+Conceptually:
+
+```sql
+SELECT
+    execution_date,
+    task_id,
+    state
+FROM ...
+WHERE dag_id = 'compactions'
+    AND execution_date IN (...)
+    AND task_id IN (
+        'compaction__modify-post__tg.watch_step_compaction',
+        'compaction__modify-post__tg.create_empty_partition_s3'
+    )
+```
+
+Then group the results by logical date in Python and apply our existing validation rules independently to each hour.
+
+### 3. Validation logic
+
+| Hour | Spark watch | Empty creation | Result |
+|---|---|---|---|
+| 00 | Success | Skipped | ✅ Ready |
+| 01 | Success | Skipped | ✅ Ready |
+| 02 | Skipped | Success | ✅ Ready |
+| 03 | Skipped | Running | ⏳ Wait |
+| 04 | Failed | Skipped | ❌ Fail |
+| 05 | Skipped | Skipped | ⏳ Wait |
+| 06 | Missing | Missing | ⏳ Wait |
+| ... | ... | ... | ... |
+| 23 | Success | Skipped | ✅ Ready |
+
+The overall sensor result follows three rules, in priority order:
+
+1. **Fail immediately** if any requested hour contains a failed or upstream-failed task.
+2. **Wait** if any requested hour is incomplete.
+3. **Succeed** when every requested hour has one successful branch and one skipped branch.
+
+### 4. Usage
+
+We could use the same sensor class in both scenarios.
+
+**Single-hour check** — existing `compactions_daily_sensors` implementation:
+
+```python
+CompactionPartitionSensor(
+    ...
+    execution_delta=execution_delta - timedelta(hours=i),
+)
+```
+
+**Full-day check** — updated `get_daily_compaction_sensor()`:
+
+```python
+CompactionPartitionSensor(
+    ...
+    execution_date_fn=partial(
+        get_hourly_execution_dates,
+        minute=compaction.DAG_START_MINUTES,
+    ),
+)
+```
+
+Both would share exactly the same partition validation logic.
+
+### 5. Why not simply count successful tasks?
+
+An alternative would be checking whether we have 24 successful tasks and 24 skipped tasks. Unfortunately, this could produce false positives.
+
+For example, one hour could have two successful branches and another two skipped branches. The aggregate counts would still match.
+
+Grouping by logical date eliminates this problem.
+
+### 6. Scope considerations
+
+We could implement this incrementally:
+
+| Change | Scope |
+|---|---|
+| Generalize `CompactionPartitionSensor` | Current task |
+| Update `get_daily_compaction_sensor()` | Current task |
+| Add regression tests for mixed partition states | Current task |
+| Consolidate 384 sensors into 16 | Future optimization task |
+
+This would solve the empty-partition problem without introducing additional DAG dependencies, changing the existing DAG structure or increasing the number of database queries per poke.
+
+**I actually prefer this solution over Option 1 now.** It preserves the efficiency of the existing daily sensor, centralizes partition validation logic and prepares us for OPT-16.
+
+
+Q:
+
+› I think you are right! Lets note that as solution for the topic#1
+
+
+A:
+
+• I’ll record the decision in the work notes and link it to OPT-16 so the current fix and future consolidation stay separate.
+
+• Recorded **Topic #1 as resolved — OPT-19**.
+
+- Generalize `CompactionPartitionSensor` to support multiple logical dates.
+- Validate each hourly partition independently using one database query per poke.
+- Preserve existing DAG dependencies and failure handling.
+- Defer the 384-to-16 sensor consolidation to OPT-16.
+
+Implementation pending. No code changes.
+
+Next is **#2 — Profile sensor in `moderation__daily`**.
+
+
+Q:
+
+› OK, topic#2, more details please
+
+
+A:
+
+• ## #2 — Profile sensor in `moderation__daily`
+
+This is essentially the same problem we recently fixed in `chats__daily`.
+
+### 1. Current implementation
+
+In [`moderation__daily.py`](airflow/dags/dwh/moderation__daily.py#L41), the profile sensor uses:
+
+```python
+execution_delta=timedelta(
+    hours=-23,
+    minutes=DAG_START_MINUTES - DIM_HOURLY_DAG_START_MINUTES,
+),
+```
+
+For the scheduled run on December 21, 2026:
+
+| Parameter | Value |
+|---|---|
+| DAG scheduled start | Dec 21, 03:20 |
+| Data interval start | Dec 20, 03:20 |
+| Data interval end | Dec 21, 03:20 |
+| Current profile sensor target | **Dec 21, 02:10** |
+| Processing date (`ds`) | Dec 20 |
+
+The sensor waits for a profile partition belonging to the following calendar day.
+
+### 2. Which task needs user profiles?
+
+Only `run__direct_chat_victims` explicitly depends on this sensor.
+
+```text
+wait__moderation_events
+    └── permanent_banned_users ──┐
+                                │
+wait__chat_message_events ──────┼── direct_chat_victims
+                                │
+wait__user_profile ─────────────┘
+```
+
+### 3. Evidence from dbt
+
+Airflow passes the following variables to the model:
+
+```python
+dbt_vars={
+    "date_start": "{{ ds }}",
+    "date_end": "{{ macros.ds_add(ds, 1) }}",
+},
+```
+
+The [direct_chat_victims.sql model, lines 20–21](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/moderation/direct_chat_victims.sql#L20) defines:
+
+```sql
+toDate('{{ var('date_start') }}') as interval_start_date,
+toDate('{{ var('date_end') }}') as interval_end_date,
+```
+
+And the [user_profile_history CTE, lines 77–92](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/moderation/direct_chat_victims.sql#L77) explicitly filters profile records:
+
+```sql
+from {{ ref('user_profile_history') }}
+
+where
+    execution_date < interval_end_date
+    and account_id > 0
+    and not is_tombstone
+```
+
+For our example, that translates to:
+
+```sql
+execution_date < '2026-12-21'
+```
+
+Therefore:
+
+| Profile partition | Eligible for processing |
+|---|---|
+| Dec 19, 23:00 | Yes |
+| Dec 20, 00:00 | Yes |
+| Dec 20, 23:00 | Yes |
+| Dec 21, 00:00 | No |
+| Dec 21, 02:00 | No |
+
+### 4. Proposed solution
+
+Reuse our existing implementation from [`external_tasks.py`](airflow/dags/extentions/sensors/external_tasks.py):
+
+```python
+wait_user_profile = get_user_profile_sensor(
+    execution_date_fn=last_daily_profile_run_date,
+)
+```
+
+This gives us:
+
+- Correct processing-date alignment.
+- Independence from the `moderation__daily` start time.
+- Compatibility with historical `dimensions__hourly` runs at `:00`.
+- Automatic adjustment to the current profile schedule minute.
+- Consistency with `chats__daily`.
+
+### 5. Result
+
+| `moderation__daily` schedule | Current sensor logic | Proposed sensor logic |
+|---|---|---|
+| 03:20 | Next day 02:10 | Processing day 23:10 |
+| 05:05 | Next day 04:10 | Processing day 23:10 |
+| 08:45 | Next day 07:10 | Processing day 23:10 |
+
+**My recommendation:** reuse `last_daily_profile_run_date()` exactly as we did for `chats__daily`.
+
+No additional helper functions or architectural changes are necessary.
+
+
+Q:
+
+› Perfect! Agree, lets note it as solution for this topic.
+
+
+A:
+
+• I’ll record the topic #2 decision with the SQL evidence and the expected profile timestamp.
+
+• Recorded **Topic #2 as resolved — OPT-20**.
+
+Reuse `last_daily_profile_run_date()` in `moderation__daily`, targeting hour 23 of the processing date while preserving historical schedule compatibility.
+
+Implementation pending. No code changes.
+
+Next is **#3 — Profile sensors in `marts__analytics`**.
+
+
+Q:
+
+› OK, topic#3, the same problem, right?
+
+
+A:
+
+• I’ll check the profile cutoff in each of the three `marts__analytics` branches, especially how `push_dashboard_events` uses next-day data.
+
+• ## #3 — Profile sensors in `marts__analytics`
+
+Partially, yes. After examining the dbt models, I found that each of the three task groups deserves individual consideration.
+
+| Task group | Current profile target | Assessment |
+|---|---|---|
+| `build_users_push_statistics__tg` | Next day, 02:10 | Same problem as `chats__daily` |
+| `build_push_dashboard_events__tg` | Next day, 02:10 | Requires further consideration |
+| `build_audience_board__tg` | All 24 hours of processing date | Correct |
+
+### 1. `users_push_statistics`
+
+The [dbt model, lines 25–28](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/users_push_statistics.sql#L25) explicitly defines:
+
+```sql
+toDate('{{ var('date') }}') as query_date,
+toStartOfDay(toDateTime(query_date)) + interval 23 hours as query_date_time,
+query_date - interval 7 days as events_interval_start,
+toHour(query_date_time) as query_hour,
+```
+
+It then uses the `get_user_profile_snapshot_source()` macro, whose [production implementation](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/macros/cdc/gameram_prod/cdc_tables.sql#L323) resolves to:
+
+```sql
+{{ ref('user_profile_snapshot') }}(
+    date = query_date,
+    hour = query_hour
+)
+```
+
+This is unambiguous. The model requests the snapshot at **hour 23 of the processing date**.
+
+**Recommendation:** reuse `last_daily_profile_run_date()`.
+
+### 2. `push_dashboard_events`
+
+This one is more interesting.
+
+The [dbt model, lines 27–33](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/push_dashboard_events.sql#L27) defines:
+
+```sql
+toDate('{{ var('date_start') }}') as interval_start_date,
+toDate('{{ var('date_end') }}') as interval_end_date,
+
+toInt8({{ var('hour', 23) }}) as query_hour,
+toStartOfDay(toDateTime(interval_end_date))
+    + interval query_hour hour as interval_end_date_time,
+```
+
+The [profile filter](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/push_dashboard_events.sql#L162) allows profiles from the following day:
+
+```sql
+execution_date <= interval_end_date
+and (
+    toStartOfDay(toDateTime(execution_date))
+    + interval execution_hour hour
+) < interval_end_date_time
+```
+
+However, the subsequent [ASOF JOIN](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/push_dashboard_events.sql#L408) restricts profile selection:
+
+```sql
+asof left join user_profile_history
+    on events_with_push_type.account_id = user_profile_history.account_id
+    and events_with_push_type.event_at >= user_profile_history.profile_at
+```
+
+In other words, the model selects the latest profile available at the event timestamp.
+
+There is one subtlety. The event partition date (`execution_date`) and actual event timestamp (`event_at`) originate from different fields. We cannot guarantee from this SQL alone that they always belong to the same calendar day.
+
+The model also has a 48-hour next-visit lookahead, although those future visits enrich existing events and do not directly determine their profile timestamps.
+
+**Recommendation:** tentatively target hour 23 of the processing date, but first verify whether events with timestamps extending into the following day exist in practice.
+
+### 3. `audience_board`
+
+This group already uses:
+
+```python
+execution_date_fn=daily_profile_run_dates
+```
+
+It waits for all 24 hourly profile partitions of the processing date, including historical schedule compatibility.
+
+The [audience_daily model](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/audience/audience_daily.sql#L43) consumes historical profile data through the processing date.
+
+**Recommendation:** leave unchanged.
+
+---
+
+### Proposed resolution
+
+| Model | Proposed profile dependency |
+|---|---|
+| `users_push_statistics` | `last_daily_profile_run_date()` |
+| `push_dashboard_events` | `last_daily_profile_run_date()` pending verification |
+| Audience models | `daily_profile_run_dates()` — unchanged |
+
+I think we should discuss `push_dashboard_events` a little deeper before finalizing this topic.
+
+
+Q:
+
+› OK, get it. Lets dig deeper into 'push_dashboard_events'. I can run SQL query in clickhouse on prod, to confirm or reject hypotesis about events partition and timestamp. Can you give me such a query?
+
+
+A:
+
+• I’ll check the model’s exact event filters so the query measures the rows that can reach the dashboard’s profile join.
+
+• Yes. We can query `analytics.push_dashboard_events` directly because the resulting model preserves both `execution_date` and `event_at`.
+
+This also avoids scanning the much larger source event tables.
+
+### Query 13 — Event timestamp vs partition date
+
+Let's examine the last 30 completed calendar days, excluding today.
+
+```sql
+SELECT
+    event_type,
+    count() AS total_events,
+    countIf(event_date < execution_date) AS earlier_events,
+    countIf(event_date = execution_date) AS same_day_events,
+    countIf(event_date > execution_date) AS future_events,
+    countIf(event_date = execution_date + 1) AS next_day_events,
+    countIf(event_date > execution_date + 1) AS beyond_next_day_events,
+    round(
+        100.0 * countIf(event_date > execution_date) / count(),
+        6
+    ) AS future_events_pct,
+    uniqExactIf(
+        execution_date,
+        event_date > execution_date
+    ) AS affected_partitions,
+    max(dateDiff('day', execution_date, event_date)) AS max_days_ahead
+FROM (
+    SELECT
+        event_type,
+        execution_date,
+        toDate(event_at, 'UTC') AS event_date
+    FROM analytics.push_dashboard_events
+    WHERE execution_date >= toDate(now('UTC')) - 30
+        AND execution_date < toDate(now('UTC'))
+)
+GROUP BY event_type
+ORDER BY event_type
+SETTINGS max_threads = 2;
+```
+
+### Query 14 — Distribution of future events by hour
+
+If Query 13 returns any `future_events`, let's investigate how far into the following day they extend.
+
+```sql
+SELECT
+    event_type,
+    dateDiff('day', execution_date, event_date) AS days_ahead,
+    event_hour,
+    count() AS events,
+    uniqExact(execution_date) AS affected_partitions,
+    min(execution_date) AS first_partition,
+    max(execution_date) AS last_partition
+FROM (
+    SELECT
+        event_type,
+        execution_date,
+        toDate(event_at, 'UTC') AS event_date,
+        toHour(toTimeZone(event_at, 'UTC')) AS event_hour
+    FROM analytics.push_dashboard_events
+    WHERE execution_date >= toDate(now('UTC')) - 30
+        AND execution_date < toDate(now('UTC'))
+)
+WHERE event_date > execution_date
+GROUP BY
+    event_type,
+    days_ahead,
+    event_hour
+ORDER BY
+    event_type,
+    days_ahead,
+    event_hour
+LIMIT 100
+SETTINGS max_threads = 2;
+```
+
+### How we'll interpret the results
+
+| Observation | Implication |
+|---|---|
+| Zero future events | Strong evidence supporting the last-hour profile sensor |
+| Future events concentrated around midnight | Investigate timestamp boundaries and clock synchronization |
+| Future events distributed throughout the next day | Investigate client timestamps and profile selection |
+| Events several days into the future | Possible client clock inaccuracies or data quality issues |
+
+I'm particularly interested in the difference between these event types:
+
+| Event type | Timestamp source |
+|---|---|
+| `push_sent` | `event_received_at` |
+| `push_received` | `event_client_at` |
+| `app_open` | `event_client_at` |
+
+My hypothesis is that future events, if present, will predominantly originate from client-generated timestamps.
+
+Both queries are read-only and use two threads to limit production load.
+
+
+Q:
+
+› OK, got the results: '''
+--### Query 13 — Event timestamp vs partition date
+--  Let's examine the last 30 completed calendar days, excluding today.
+  SELECT
+      event_type,
+      count() AS total_events,
+      countIf(event_date < execution_date) AS earlier_events,
+      countIf(event_date = execution_date) AS same_day_events,
+      countIf(event_date > execution_date) AS future_events,
+      countIf(event_date = execution_date + 1) AS next_day_events,
+      countIf(event_date > execution_date + 1) AS beyond_next_day_events,
+      round(
+          100.0 * countIf(event_date > execution_date) / count(),
+          6
+      ) AS future_events_pct,
+      uniqExactIf(
+          execution_date,
+          event_date > execution_date
+      ) AS affected_partitions,
+      max(dateDiff('day', execution_date, event_date)) AS max_days_ahead
+  FROM (
+      SELECT
+          event_type,
+          execution_date,
+          toDate(event_at, 'UTC') AS event_date
+      FROM analytics.push_dashboard_events
+      WHERE execution_date >= toDate(now('UTC')) - 30
+          AND execution_date < toDate(now('UTC'))
+  )
+  GROUP BY event_type
+  ORDER BY event_type
+  SETTINGS max_threads = 2;
+/*
+event_type   |total_events|earlier_events|same_day_events|future_events|next_day_events|beyond_next_day_events|future_events_pct|affected_partitions|max_days_ahead|
+-------------+------------+--------------+---------------+-------------+---------------+----------------------+-----------------+-------------------+--------------+
+app_open     |     2366231|         18251|        2346968|         1012|            764|                   248|         0.042768|                 30|         27061|
+push_received|     4917266|       1532193|        3384548|          525|            390|                   135|         0.010677|                 25|          1461|
+push_sent    |     3067124|             0|        3067124|            0|              0|                     0|              0.0|                  0|             0|
+*/
+
+
+-- ### Query 14 — Distribution of future events by hour
+--  If Query 13 returns any future_events, let's investigate how far into the following day they extend.
+  SELECT
+      event_type,
+      dateDiff('day', execution_date, event_date) AS days_ahead,
+      event_hour,
+      count() AS events,
+      uniqExact(execution_date) AS affected_partitions,
+      min(execution_date) AS first_partition,
+      max(execution_date) AS last_partition
+  FROM (
+      SELECT
+          event_type,
+          execution_date,
+          toDate(event_at, 'UTC') AS event_date,
+          toHour(toTimeZone(event_at, 'UTC')) AS event_hour
+      FROM analytics.push_dashboard_events
+      WHERE execution_date >= toDate(now('UTC')) - 30
+          AND execution_date < toDate(now('UTC'))
+  )
+  WHERE event_date > execution_date
+  GROUP BY
+      event_type,
+      days_ahead,
+      event_hour
+  ORDER BY
+      event_type,
+      days_ahead,
+      event_hour
+  LIMIT 100
+  SETTINGS max_threads = 2;
+/*
+event_type   |days_ahead|event_hour|events|affected_partitions|first_partition|last_partition|
+-------------+----------+----------+------+-------------------+---------------+--------------+
+app_open     |         1|         0|   214|                 29|     2026-11-21|    2026-12-20|
+app_open     |         1|         1|    61|                 13|     2026-11-21|    2026-12-20|
+app_open     |         1|         2|    45|                 10|     2026-11-22|    2026-12-19|
+app_open     |         1|         3|    68|                  9|     2026-11-21|    2026-12-19|
+app_open     |         1|         4|    49|                  7|     2026-11-21|    2026-12-19|
+app_open     |         1|         5|    41|                  8|     2026-11-21|    2026-12-18|
+app_open     |         1|         6|    20|                  6|     2026-11-21|    2026-12-19|
+app_open     |         1|         7|    20|                  5|     2026-11-22|    2026-12-08|
+app_open     |         1|         8|     4|                  4|     2026-11-28|    2026-12-15|
+app_open     |         1|         9|    16|                  5|     2026-12-02|    2026-12-20|
+app_open     |         1|        10|    48|                  6|     2026-11-22|    2026-12-20|
+app_open     |         1|        11|    27|                  5|     2026-11-22|    2026-12-20|
+app_open     |         1|        12|    50|                 10|     2026-11-24|    2026-12-20|
+app_open     |         1|        13|    17|                  5|     2026-11-23|    2026-12-20|
+app_open     |         1|        14|    17|                  5|     2026-11-21|    2026-12-18|
+app_open     |         1|        15|    13|                  3|     2026-11-23|    2026-12-09|
+app_open     |         1|        16|     5|                  3|     2026-11-23|    2026-12-20|
+app_open     |         1|        17|     5|                  2|     2026-11-28|    2026-12-03|
+app_open     |         1|        18|     9|                  2|     2026-12-16|    2026-12-17|
+app_open     |         1|        19|     7|                  3|     2026-11-27|    2026-12-18|
+app_open     |         1|        20|     2|                  1|     2026-11-22|    2026-11-22|
+app_open     |         1|        21|     5|                  2|     2026-12-03|    2026-12-14|
+app_open     |         1|        22|    11|                  3|     2026-12-07|    2026-12-17|
+app_open     |         1|        23|    10|                  4|     2026-11-22|    2026-12-17|
+app_open     |         2|         1|     4|                  1|     2026-12-07|    2026-12-07|
+app_open     |         2|         6|    11|                  1|     2026-12-14|    2026-12-14|
+app_open     |         2|         8|     2|                  1|     2026-12-04|    2026-12-04|
+app_open     |         2|        11|     2|                  1|     2026-12-02|    2026-12-02|
+app_open     |         2|        12|     3|                  1|     2026-11-26|    2026-11-26|
+app_open     |         2|        14|     2|                  1|     2026-12-19|    2026-12-19|
+app_open     |         2|        16|     4|                  1|     2026-11-29|    2026-11-29|
+app_open     |         2|        17|     3|                  1|     2026-11-23|    2026-11-23|
+app_open     |         3|         0|     8|                  1|     2026-12-03|    2026-12-03|
+app_open     |         3|         1|    13|                  1|     2026-12-03|    2026-12-03|
+app_open     |         3|         2|     4|                  3|     2026-11-23|    2026-12-04|
+app_open     |         3|         3|     3|                  1|     2026-11-23|    2026-11-23|
+app_open     |         3|         5|     4|                  2|     2026-12-03|    2026-12-20|
+app_open     |         3|         8|     3|                  1|     2026-11-28|    2026-11-28|
+app_open     |         3|        12|     3|                  1|     2026-12-06|    2026-12-06|
+app_open     |         3|        15|     8|                  1|     2026-12-19|    2026-12-19|
+app_open     |         4|         3|    11|                  1|     2026-12-20|    2026-12-20|
+app_open     |         4|        12|    11|                  1|     2026-12-14|    2026-12-14|
+app_open     |         4|        13|     5|                  1|     2026-12-14|    2026-12-14|
+app_open     |         5|         7|     1|                  1|     2026-12-20|    2026-12-20|
+app_open     |         6|        10|     1|                  1|     2026-12-20|    2026-12-20|
+app_open     |         6|        12|     1|                  1|     2026-12-20|    2026-12-20|
+app_open     |         6|        15|     2|                  1|     2026-12-08|    2026-12-08|
+app_open     |         6|        19|     3|                  1|     2026-12-07|    2026-12-07|
+app_open     |         7|        10|     4|                  1|     2026-11-30|    2026-11-30|
+app_open     |         7|        21|    12|                  1|     2026-11-29|    2026-11-29|
+app_open     |         7|        22|     3|                  1|     2026-11-29|    2026-11-29|
+app_open     |        10|         1|     2|                  2|     2026-12-01|    2026-12-05|
+app_open     |        10|         3|     1|                  1|     2026-12-05|    2026-12-05|
+app_open     |        10|         5|     9|                  1|     2026-12-05|    2026-12-05|
+app_open     |        10|         6|    23|                  1|     2026-12-05|    2026-12-05|
+app_open     |        10|         7|    13|                  1|     2026-12-05|    2026-12-05|
+app_open     |        10|        21|     2|                  1|     2026-12-01|    2026-12-01|
+app_open     |        10|        22|    12|                  2|     2026-12-01|    2026-12-05|
+app_open     |        12|        22|    14|                  1|     2026-12-11|    2026-12-11|
+app_open     |        14|         2|     4|                  1|     2026-12-03|    2026-12-03|
+app_open     |        14|         3|     7|                  2|     2026-12-03|    2026-12-11|
+app_open     |        26|        15|     1|                  1|     2026-12-16|    2026-12-16|
+app_open     |        26|        16|     2|                  1|     2026-12-16|    2026-12-16|
+app_open     |        29|        20|     1|                  1|     2026-12-03|    2026-12-03|
+app_open     |        31|        22|     3|                  1|     2026-12-16|    2026-12-16|
+app_open     |        33|         3|     2|                  1|     2026-11-28|    2026-11-28|
+app_open     |        35|        12|     6|                  1|     2026-12-09|    2026-12-09|
+app_open     |        46|        14|     3|                  1|     2026-12-20|    2026-12-20|
+app_open     |        61|        15|     4|                  1|     2026-12-09|    2026-12-09|
+app_open     |        61|        18|     3|                  1|     2026-12-09|    2026-12-09|
+app_open     |        61|        20|     2|                  1|     2026-12-10|    2026-12-10|
+app_open     |      1461|        15|     1|                  1|     2026-11-28|    2026-11-28|
+app_open     |     27061|        16|     2|                  1|     2026-11-28|    2026-11-28|
+push_received|         1|         0|   124|                 17|     2026-11-22|    2026-12-20|
+push_received|         1|         1|     8|                  4|     2026-11-29|    2026-12-19|
+push_received|         1|         2|     8|                  1|     2026-12-15|    2026-12-15|
+push_received|         1|         3|    44|                  3|     2026-11-23|    2026-12-15|
+push_received|         1|         4|    43|                  3|     2026-11-29|    2026-12-19|
+push_received|         1|         5|     1|                  1|     2026-11-29|    2026-11-29|
+push_received|         1|         6|    10|                  4|     2026-11-21|    2026-12-02|
+push_received|         1|         7|     7|                  2|     2026-11-29|    2026-12-02|
+push_received|         1|        10|    11|                  1|     2026-12-20|    2026-12-20|
+push_received|         1|        11|    26|                  1|     2026-12-20|    2026-12-20|
+push_received|         1|        12|    79|                  3|     2026-11-25|    2026-12-20|
+push_received|         1|        13|    14|                  4|     2026-11-21|    2026-12-10|
+push_received|         1|        14|     5|                  3|     2026-11-21|    2026-12-06|
+push_received|         1|        15|     5|                  3|     2026-11-23|    2026-11-29|
+push_received|         1|        16|     2|                  1|     2026-11-23|    2026-11-23|
+push_received|         1|        18|     1|                  1|     2026-12-16|    2026-12-16|
+push_received|         1|        23|     2|                  1|     2026-12-07|    2026-12-07|
+push_received|         2|         9|     1|                  1|     2026-12-06|    2026-12-06|
+push_received|         2|        10|     1|                  1|     2026-12-06|    2026-12-06|
+push_received|         2|        14|     1|                  1|     2026-12-06|    2026-12-06|
+push_received|         2|        15|     1|                  1|     2026-12-20|    2026-12-20|
+push_received|         2|        17|     3|                  1|     2026-11-23|    2026-11-23|
+push_received|         3|         2|     3|                  1|     2026-11-23|    2026-11-23|
+push_received|         3|         3|     2|                  1|     2026-11-23|    2026-11-23|
+push_received|         3|         5|     6|                  1|     2026-12-20|    2026-12-20|
+push_received|         6|        17|     1|                  1|     2026-12-12|    2026-12-12|
+push_received|         7|        21|     4|                  1|     2026-11-29|    2026-11-29|
+*/
+'''
+
+
+A:
+
+• I’ll check the totals and record the evidence for topic #3. The key distinction is whether a timestamp crosses midnight and whether that actually changes the profile selected by the dashboard.
+
+• Interesting results! Our hypothesis about client-generated timestamps is confirmed for the observed period.
+
+### 1. Summary
+
+| Event type | Total events | Future events | Percentage |
+|---|---:|---:|---:|
+| `app_open` | 2,366,231 | 1,012 | 0.04277% |
+| `push_received` | 4,917,266 | 525 | 0.01068% |
+| `push_sent` | 3,067,124 | 0 | 0% |
+| **Total** | **10,350,621** | **1,537** | **0.01485%** |
+
+All future-dated events originate from client-generated timestamps.
+
+### 2. Distribution of future events
+
+| Timestamp relative to partition date | Events |
+|---|---:|
+| Next day, 00:00–02:59 | 460 |
+| Next day, 03:00–23:59 | 694 |
+| Two or more days ahead | 383 |
+| **Total** | **1,537** |
+
+Some timestamps are particularly remarkable:
+
+- `app_open` — up to 27,061 days ahead, approximately **74 years**.
+- `push_received` — up to 1,461 days ahead, approximately **4 years**.
+
+This strongly suggests a client-side timestamp quality problem.
+
+### 3. What does this mean for our profile sensor?
+
+There are three important considerations.
+
+**First**, the current sensor targeting 02:10 of the following day doesn't guarantee complete profile coverage either. There are 1,077 events beyond that hour in our sample.
+
+**Second**, the sensor establishes a minimum data readiness requirement. It doesn't restrict which profiles dbt actually reads. Profiles available when the query executes remain eligible according to its SQL conditions.
+
+**Third**, the model already implements a rolling recomputation window:
+
+```sql
+2 as RECOMPUTE_LOOKBACK_DAYS
+```
+
+Consequently, subsequent daily runs can incorporate additional profile history when recomputing previous partitions.
+
+### 4. My recommendation
+
+I would now recommend using `last_daily_profile_run_date()` for `push_dashboard_events` as well.
+
+The reasons are:
+
+- Future-dated events represent approximately 0.015% of all events.
+- The actual number of events whose selected profile attributes would change remains unknown.
+- No practical sensor schedule can accommodate arbitrary client clock errors.
+- Rolling recomputation provides an opportunity to correct earlier results.
+- The dependency becomes independent of the DAG schedule.
+
+### 5. Proposed resolution for topic #3
+
+| Task group | Profile dependency |
+|---|---|
+| `build_users_push_statistics__tg` | `last_daily_profile_run_date()` |
+| `build_push_dashboard_events__tg` | `last_daily_profile_run_date()` |
+| `build_audience_board__tg` | `daily_profile_run_dates()` — unchanged |
+
+Separately, I would document **client timestamp validation and normalization** as a future data-quality improvement for `gameram-dwh`.
+
+I've recorded the production evidence as VAL-54. No code changes yet.
+
+
+Q:
+
+› Good catch, thanks! Yes, I agree, and I can add that intention behind push_dashboard_events (wrt user profiles) is to get latest profile for the day for which dataset is orepared. Next couple of hours after midnight makes no sense here
+
+
+A:
+
+• I’ll record the processing-day cutoff as the agreed sensor rule and note separately how the dashboard currently selects profiles for individual events.
+
+• Recorded **Topic #3 as resolved — OPT-21**.
+
+| Model | Profile dependency |
+|---|---|
+| `users_push_statistics` | Last hour of processing date |
+| `push_dashboard_events` | Last hour of processing date |
+| Audience models | All 24 hours, unchanged |
+
+Also recorded **OPT-22** for future review of client timestamps and the dbt model's profile selection logic against your intended end-of-day semantics.
+
+Implementation pending. No code changes.
+
+Next is **#4 — ClickHouse memory pressure and preventing heavy model overlap across DAGs**.
+
+
+Q:
+
+› Yes, very interesting topic! I have a proposal: why don't use a separate airflow pool for known heavy dbt models? We have 'dbt_pool' pool for dbt tasks, right? We can easily add the pool, say 'heavy_dbt_pool' with 1 slot, and use it for queries that prove itself heavy?
+
+
+A:
+
+• I’ll check how our dbt helper assigns pools and how Airflow handles a one-slot pool across DAGs, especially during retries.
+
+• Yes! I think this is a much better solution than my original proposal to reduce `max_active_tasks` to 1.
+
+Airflow pools are designed for precisely this kind of resource contention across independent DAGs. [Airflow 2.10.3 documentation](https://airflow.apache.org/docs/apache-airflow/2.10.3/administration-and-deployment/pools.html).
+
+## 1. Proposed pool configuration
+
+| Pool | Slots | Workload |
+|---|---:|---|
+| `default_pool` | 30 | General-purpose tasks |
+| `sensors_pool` | 30 | Sensors |
+| `dbt_pool` | 30 | Regular dbt models |
+| **`heavy_dbt_pool`** | **1** | Memory-intensive dbt models |
+
+## 2. Heavy model candidates
+
+Based on our collected ClickHouse statistics:
+
+| DAG | Model | Observed peak memory |
+|---|---|---:|
+| `moderation__daily` | `direct_chat_victims` | 17.16 GiB |
+| `postgres_history` | `postgres_history__tribe__scd2` | 15.32 GiB |
+| `marts__analytics` | `users_push_statistics` | 13.88 GiB |
+| `marts__analytics` | `audience_daily` | 12.87 GiB |
+| `marts__analytics` | `push_dashboard_events` | 8.19 GiB |
+
+I'd initially include the four daily models. The `postgres_history__tribe__scd2` case deserves separate consideration because it runs hourly, and its memory spike was exceptional.
+
+## 3. Implementation is straightforward
+
+Our existing [`get_dbt_run_task()`](airflow/dags/extentions/dbt/operators.py#L93) already supports a custom pool:
+
+```python
+def get_dbt_run_task(
+    task_id: str,
+    model_name: str,
+    pool: str = dbt_pool,
+    retries: int = 3,
+    ...
+)
+```
+
+We only need to add a constant alongside the existing one in [`extentions/dbt/__init__.py`](airflow/dags/extentions/dbt/__init__.py#L34):
+
+```python
+dbt_pool = "dbt_pool"
+heavy_dbt_pool = "heavy_dbt_pool"
+```
+
+And assign it explicitly:
+
+```python
+run_direct_chat_victims = get_dbt_run_task(
+    task_id="run__direct_chat_victims",
+    model_name="direct_chat_victims",
+    pool=heavy_dbt_pool,
+    dbt_vars={
+        "date_start": "{{ ds }}",
+        "date_end": "{{ macros.ds_add(ds, 1) }}",
+    },
+)
+```
+
+No changes to the shared task factory are necessary.
+
+## 4. Benefits
+
+- **Cross-DAG serialization.** Only one designated heavy dbt task can execute at a time.
+- **Preserved parallelism.** Lightweight models and sensors can continue executing concurrently.
+- **Retry handling.** A task waiting for its retry delay releases its pool slot, allowing another heavy task to execute.
+- **Backfill protection.** The same restriction applies to historical runs.
+- **Configurability.** If we upgrade ClickHouse, we can increase the pool capacity without modifying DAG code.
+
+## 5. Limitations
+
+There are a few things to keep in mind:
+
+- Regular dbt queries, Spark, Superset and other ClickHouse clients can still compete with the heavy query for memory.
+- A single heavy query could still exhaust available memory.
+- The pool limits Airflow task concurrency, without imposing a ClickHouse memory limit.
+- Pool capacity is independent of MWAA worker capacity. Adding one slot doesn't create another worker.
+- The pool must be created in MWAA before deploying DAGs referencing it.
+
+## 6. Impact on our preliminary recommendations
+
+I would revise my earlier concurrency proposals accordingly.
+
+| DAG | Current | Previous proposal | Revised proposal |
+|---|---:|---:|---:|
+| `marts__analytics` | 6 | 1 | **6** |
+| `moderation__daily` | 6 | 2 | **6** |
+
+We should still distribute heavy workloads across the low-activity window. The pool provides additional protection against unexpected overlaps caused by delays, retries and backfills.
+
+**I recommend adopting `heavy_dbt_pool` with one slot as the solution for topic #4.** It also largely resolves topics #5 and #6.
+
+I'd additionally document the criteria for assigning models to this pool in our project documentation, alongside the DAG layer conventions.
+
+No code changes yet.
+
+
+Q:
+
+› Perfect! Well, almost, we still need to monitor CH resources. OK, lets note this as solution.
+
+
+A:
+
+• I’ll record the one-slot pool decision, the four initial models, and what to monitor in ClickHouse and Airflow after rollout.
+
+• Recorded **Topic #4 as resolved — OPT-23**.
+
+- Introduce `heavy_dbt_pool` with one slot for the four identified daily models.
+- Retain `max_active_tasks=6` for both DAGs.
+- Continue staggering heavy workloads.
+- Monitor ClickHouse memory, CPU, concurrent queries, memory failures, retries and Airflow queue times.
+
+Updated rollout considerations and documentation requirements. Implementation pending.
+
+This also addresses topics #5 and #6.
+
+Next is **#7 — Coordinated daily schedule**.
+
+
+Q:
+
+› OK, topic#7, more details, please
+
+
+A:
+
+• ## #7 — Coordinated daily schedule
+
+We have five interconnected DAGs to schedule, four of which perform significant ClickHouse computations.
+
+### 1. Dependency graph
+
+```text
+events__hourly ────┐
+postgres_history ──┴── entities ──┬── common_metrics ─────┐
+                                  │                       │
+                                  └── chats__daily        ├── marts__analytics
+                                                          │
+compactions ─────────── moderation__daily ─────────────────┘
+```
+
+For readability, I've omitted additional dependencies on hourly Bronze and Silver DAGs.
+
+### 2. Collected execution statistics
+
+| DAG | Min | Mean | Max |
+|---|---:|---:|---:|
+| `moderation__daily` | 00:43 | 08:42 | 18:40 |
+| `entities` | — | <02:00* | — |
+| `common_metrics` | 22:09 | 29:36 | 38:30 |
+| `chats__daily` | 02:19 | 04:39 | 06:44 |
+| `marts__analytics` | 09:01 | 15:27 | 27:07 |
+
+\* Observed execution time of `run__user_sessions` alone.
+
+These statistics describe the deployed versions. The new schedules, reduced waiting times and heavy dbt pool will affect actual durations.
+
+### 3. Existing low-activity window occupancy
+
+Our preferred window is **05:00–10:00 UTC**.
+
+| Time | Scheduled DAG |
+|---|---|
+| 05:35 | `entities` — reserved |
+| 05:40 | `common_metrics` — reserved |
+| 05:45 | `chats__daily` — committed |
+| 06:50 | `clickhouse__kafka_staging` |
+| 07:11 | `gyml_basic_index` |
+| 07:20 | `feed_als_ml_train` |
+| 07:55 | `clickhouse_backup` |
+| 08:45 | `entities__dbt_daily` |
+| 09:45 | `streaming_emr_restart` |
+
+Additionally, every hour we have recurring Bronze, Silver and Gold workloads.
+
+### 4. ClickHouse workload distribution
+
+Recall our earlier production query statistics:
+
+| Minutes | Observed workload |
+|---|---|
+| :00–:05 | Relatively few queries |
+| :05–:10 | Increasing query concurrency |
+| :10–:20 | Highest query volume |
+| :20–:30 | Decreasing volume, several heavy queries |
+| :30–:40 | Lower concurrency, some heavy queries |
+| :40–:50 | Relatively quiet |
+| :50–:59 | Increasing Spark-related workload |
+
+This describes the old schedule. We should collect fresh statistics after deployment.
+
+### 5. Proposed coordinated schedule
+
+| DAG | Current | Proposed | Change |
+|---|---:|---:|---:|
+| `moderation__daily` | 03:20 | **05:05** | +1h 45m |
+| `entities` | 00:15 | **05:35** | +5h 20m |
+| `common_metrics` | 00:15 | **05:40** | +5h 25m |
+| `chats__daily` | 04:20 | **05:45** | Already committed |
+| `marts__analytics` | 03:20 | **06:40** | +3h 20m |
+
+#### Estimated execution timeline
+
+Using historical mean durations as a baseline:
+
+```text
+05:00       05:30       06:00       06:30       07:00
+  │           │           │           │           │
+  │ ████      │           │           │           │ moderation__daily
+  │           │ ██        │           │           │ entities
+  │           │   ████████████        │           │ common_metrics
+  │           │     ██    │           │           │ chats__daily
+  │           │           │           │   ██████  │ marts__analytics
+  │           │           │           │       ██  │ clickhouse__kafka_staging
+```
+
+### 6. Reasoning behind individual start times
+
+**`moderation__daily` — 05:05**
+
+- Outside peak user activity.
+- All previous-day upstream partitions should already be available.
+- Starts before the historical hourly ClickHouse query peak.
+- Has 30 minutes before `entities` starts.
+- Its heaviest model is protected by `heavy_dbt_pool`.
+
+The main concern is overlap with hourly Bronze processing.
+
+**`entities` — 05:35**
+
+- Already reserved.
+- Very short dbt execution time.
+- Starts after most hourly data processing should have completed.
+
+**`common_metrics` — 05:40**
+
+- Five-minute buffer after `entities`.
+- Most upstream dependencies should be immediately available.
+- The deployed version spent approximately ten minutes waiting initially. We may recover some of that time.
+
+**`chats__daily` — 05:45**
+
+- Already agreed and committed.
+- Ten-minute buffer after `entities`.
+- Its 4.59 GiB dashboard model remains outside the proposed heavy pool, so monitor its overlap with `common_metrics`.
+
+**`marts__analytics` — 06:40**
+
+- One hour after `common_metrics`.
+- 95 minutes after `moderation__daily`.
+- Historically quiet part of the hour.
+- All three heavy models serialized through `heavy_dbt_pool`.
+
+### 7. Expected completion times
+
+| DAG | Start | Historical mean-based finish | Historical maximum-based finish |
+|---|---:|---:|---:|
+| `moderation__daily` | 05:05 | 05:13:42 | 05:23:40 |
+| `entities` | 05:35 | ~05:37* | Unknown |
+| `common_metrics` | 05:40 | 06:09:36 | 06:18:30 |
+| `chats__daily` | 05:45 | 05:49:39 | 05:51:44 |
+| `marts__analytics` | 06:40 | 06:55:27 | 07:07:07 |
+
+\* Assuming upstream readiness and negligible scheduling delay.
+
+The `marts__analytics` estimates are particularly uncertain because serialization will change its execution profile.
+
+### 8. Alternative worth considering
+
+With `heavy_dbt_pool` providing mutual exclusion, we now have more scheduling flexibility.
+
+We could move `moderation__daily` to **06:05** instead of 05:05, allowing `common_metrics` to finish most of its work beforehand and leaving 35 minutes before `marts__analytics`.
+
+| Criterion | 05:05 | 06:05 |
+|---|---|---|
+| Separation from `marts__analytics` | 95 min | 35 min |
+| Potential overlap with `common_metrics` | Low | Higher |
+| Competition with hourly Bronze | Yes | Yes |
+| Time available for failure recovery | More | Less |
+| Earlier availability of moderation data | Yes | No |
+
+I still prefer **05:05**, because it gives us better separation between the heavy daily workloads and more recovery time.
+
+### 9. Remaining business consideration
+
+Moving the daily pipeline means analytics data becomes available several hours later than currently scheduled.
+
+Before finalizing, we should consider whether our analytics team has any reporting deadlines or dashboards that require these datasets before 07:00 UTC.
+
+Otherwise, I think the proposed **05:05 → 05:35 → 05:40 → 05:45 → 06:40** schedule is a reasonable starting point.
+
+No code changes yet.
+
+
+Q:
+
+› Interesting, probably you are right about moving moderation_daily closer to marts_analytics, to 6:05 and 6:40 respectfully. But I think, it should be 6:30 and 6:40. At least for now.
+
+
+A:
+
+• I think **06:30 and 06:40 UTC** is a reasonable starting point, especially with `heavy_dbt_pool` providing mutual exclusion.
+
+There are some advantages over 06:05:
+
+- Avoids most of the hourly Bronze processing.
+- Allows `common_metrics` more time to finish.
+- Places both DAGs in a historically quieter ClickHouse window.
+
+### Revised schedule
+
+| DAG | Start (UTC) | Expected finish based on historical mean |
+|---|---:|---:|
+| `entities` | 05:35 | ~05:37 |
+| `common_metrics` | 05:40 | 06:09:36 |
+| `chats__daily` | 05:45 | 05:49:39 |
+| `moderation__daily` | **06:30** | 06:38:42 |
+| `marts__analytics` | **06:40** | 06:55:27 |
+
+The ten-minute interval between moderation and marts is acceptable because:
+
+- `marts__analytics` only requires `permanent_banned_users` from moderation.
+- `direct_chat_victims` can continue independently.
+- If `direct_chat_victims` is still running, the heavy marts models will wait for the pool slot.
+
+One consideration is that both DAGs could compete for the heavy pool during retries, increasing their total durations. We should account for that when discussing timeouts.
+
+**My recommendation is to adopt your proposed schedule** and monitor actual execution after deployment.
+
+
+Q:
+
+› Agree, lets note it as solution
+
+
+A:
+
+• I’ll record the five agreed UTC start times and the dependency and pool checks needed for rollout.
+
+• Recorded **Topic #7 as resolved — OPT-24**.
+
+| DAG | Agreed start (UTC) |
+|---|---:|
+| `entities` | 05:35 |
+| `common_metrics` | 05:40 |
+| `chats__daily` | 05:45 |
+| `moderation__daily` | 06:30 |
+| `marts__analytics` | 06:40 |
+
+Implementation pending, except for `chats__daily`, which is already committed.
+
+Next is **#8 — Execution timeouts**, accounting for heavy pool contention and retry delays.
+
+
+Q:
+
+› OK, topic#8, more details, please
+
+
+A:
+
+• I’ll check the effective timeouts in both DAGs and how Airflow counts pool waits, sensor reschedules, and retry delays against those limits.
+
+• ## #8 — Execution timeouts
+
+We need to reconsider our preliminary recommendations because we have introduced `heavy_dbt_pool` and agreed to start `moderation__daily` and `marts__analytics` only ten minutes apart.
+
+### 1. Current configuration
+
+| Parameter | `moderation__daily` | `marts__analytics` |
+|---|---:|---:|
+| DAG timeout | 240 min | Unlimited |
+| External sensor timeout | 60–120 min | 60–120 min |
+| dbt execution timeout | 120 min | Unlimited |
+| dbt retries | 3 | 3 |
+| dbt retry delay | 5 min | 5 min |
+| Max active tasks | 6 | 6 |
+| Max active runs | 1 | 1 |
+
+### 2. Important Airflow timeout semantics
+
+I've verified the behavior against our local Airflow 2.10.3 implementation.
+
+| Time spent | DAG timeout | Sensor `timeout` | dbt `execution_timeout` |
+|---|:---:|:---:|:---:|
+| Waiting for upstream dependencies | ✅ | ✅ Once sensor starts | — |
+| Waiting for a pool slot before first execution | ✅ | ❌ | ❌ |
+| Waiting between sensor reschedules | ✅ | ✅ | — |
+| Executing a dbt model | ✅ | — | ✅ |
+| Waiting between dbt retries | ✅ | — | ❌ |
+
+This distinction is particularly important for `heavy_dbt_pool`.
+
+A dbt task can wait 20 minutes for a pool slot and subsequently execute for 5 minutes without exceeding a 10-minute execution timeout. However, the DAG will have consumed 25 minutes of its overall budget.
+
+### 3. Historical execution statistics
+
+| Duration | `moderation__daily` | `marts__analytics` |
+|---|---:|---:|
+| Minimum | 00:43 | 09:01 |
+| Mean | 08:42 | 15:27 |
+| Maximum | 18:40 | 27:07 |
+
+The new pool may increase successful execution durations through serialization and reduce failed execution durations by preventing memory collisions.
+
+We don't yet know the net effect.
+
+### 4. Heavy dbt task execution timeout
+
+Recall the successful ClickHouse query durations from our earlier investigation:
+
+| Model | Observed query duration |
+|---|---:|
+| `direct_chat_victims` | 15.12 sec |
+| `users_push_statistics` | 165.43 sec |
+| `audience_daily` | 104.35 sec |
+| `push_dashboard_events` | 29.75 sec |
+
+These are individual ClickHouse queries. The complete dbt task also includes initialization, compilation, additional queries, materialization and cleanup.
+
+I propose distinguishing two classes:
+
+| Task category | Execution timeout |
+|---|---:|
+| Regular dbt models | **10 min** |
+| Heavy dbt models | **15 min** |
+
+An additional benefit of limiting heavy task execution time is protecting the shared pool from a single excessively long-running task.
+
+### 5. External sensor timeouts
+
+#### `moderation__daily`
+
+At 06:30 UTC, all its upstream dependencies concern the previous processing date and should normally have finished several hours earlier.
+
+| Upstream | Proposed timeout |
+|---|---:|
+| `compactions` | 10 min |
+| `events__hourly` | 10 min |
+| `dimensions__hourly` | 10 min |
+
+#### `marts__analytics`
+
+At 06:40 UTC, most dependencies should also be ready. However, two dependencies require special consideration.
+
+| Upstream | Proposed timeout | Reason |
+|---|---:|---|
+| `events__hourly` | 10 min | Previous day's data |
+| `postgres_history` | 10 min | Previous day's data |
+| `dimensions__hourly` | 10 min | Previous day's data |
+| `common_metrics` | 20 min | Scheduled at 05:40, with a 60-minute DAG timeout |
+| `moderation__daily` | 20 min | Starts only 10 minutes earlier |
+
+The dependency on `moderation__daily` targets `permanent_banned_users`, which precedes the memory-intensive `direct_chat_victims`. Consequently, it should normally be available relatively early.
+
+### 6. DAG execution timeouts
+
+I would revise my preliminary recommendation for `moderation__daily` from 30 to **45 minutes**.
+
+Consider a possible execution scenario:
+
+| Time | Event |
+|---|---|
+| 06:30 | `moderation__daily` starts |
+| 06:33 | `direct_chat_victims` starts |
+| 06:36 | Memory failure |
+| 06:40 | `marts__analytics` starts |
+| 06:41 | `users_push_statistics` acquires heavy pool slot |
+| 06:41 | `direct_chat_victims` becomes eligible for retry |
+| 06:47 | `users_push_statistics` finishes |
+| 06:47 | `direct_chat_victims` acquires pool slot |
+| 06:50 | Another memory failure |
+| 06:55 | Next retry becomes eligible |
+
+A 30-minute timeout would leave very little recovery time in this scenario.
+
+### 7. Consolidated recommendations
+
+| Parameter | `moderation__daily` | `marts__analytics` |
+|---|---:|---:|
+| Scheduled start | 06:30 | 06:40 |
+| **DAG timeout** | **45 min** | **90 min** |
+| Nominal completion deadline | 07:15 | 08:10 |
+| Bronze/Silver sensor timeout | 10 min | 10 min |
+| Gold sensor timeout | — | 20 min |
+| Regular dbt execution timeout | 10 min | 10 min |
+| Heavy dbt execution timeout | 15 min | 15 min |
+| dbt retries | 3 | 3 |
+| dbt retry delay | 5 min | 5 min |
+
+The deadlines assume on-time DAG starts.
+
+### 8. Implementation consideration
+
+We now have several DAGs requiring explicit dbt execution timeouts and retry delays.
+
+I think it is worth considering extending our existing `get_dbt_run_task()` factory with two optional parameters:
+
+```python
+execution_timeout: Optional[timedelta] = None,
+retry_delay: Optional[timedelta] = None,
+```
+
+This would allow us to express the configuration directly:
+
+```python
+run_direct_chat_victims = get_dbt_run_task(
+    task_id="run__direct_chat_victims",
+    model_name="direct_chat_victims",
+    pool=heavy_dbt_pool,
+    execution_timeout=timedelta(minutes=15),
+    retry_delay=timedelta(minutes=5),
+    dbt_vars=day_vars,
+)
+```
+
+We would preserve existing defaults for all callers that omit these parameters, including inherited DAG defaults.
+
+---
+
+**My recommendation for topic #8** is to adopt the consolidated timeout table above. We can discuss retry counts and delays separately in topic #9, and the shared factory refactoring in topic #10.
+
+
+Q:
+
+› Well, I'm more optimistic. I think dag timeout should not be more than 40 min in worse case. dbt execution timeot should not be more that 5 minutes. dbt retry delay should not be more that 2 minutes. That my evaluation of the situation.
+
+
+A:
+
+• I think your estimates are reasonable, particularly considering that our new heavy pool should eliminate a significant source of memory failures.
+
+Let's evaluate them against the evidence.
+
+### 1. DAG timeout — 40 minutes
+
+| DAG | Historical max | Proposed timeout | Margin |
+|---|---:|---:|---:|
+| `moderation__daily` | 18:40 | 40 min | 21:20 |
+| `marts__analytics` | 27:07 | 40 min | 12:53 |
+
+The historical maximums already include retries. If our pool works as expected, we should see fewer failures.
+
+### 2. dbt execution timeout — 5 minutes
+
+| Heavy model | Observed CH query duration | Proposed timeout |
+|---|---:|---:|
+| `direct_chat_victims` | 00:15 | 05:00 |
+| `users_push_statistics` | 02:45 | 05:00 |
+| `audience_daily` | 01:44 | 05:00 |
+| `push_dashboard_events` | 00:30 | 05:00 |
+
+My only reservation concerns `users_push_statistics`. We have approximately 2:15 remaining for dbt overhead and additional queries, based on the observed successful insert.
+
+Five minutes is a reasonable starting point, subject to monitoring actual task durations.
+
+### 3. Retry budget
+
+With three retries and a two-minute retry delay:
+
+| Attempt | Execution budget | Retry delay | Cumulative |
+|---|---:|---:|---:|
+| Initial | 5 min | 2 min | 7 min |
+| Retry 1 | 5 min | 2 min | 14 min |
+| Retry 2 | 5 min | 2 min | 21 min |
+| Retry 3 | 5 min | — | 26 min |
+
+This leaves 14 minutes of the DAG budget for other tasks and waiting, assuming one problematic model exhausts all attempts. Multiple problematic models could still exhaust the DAG timeout.
+
+### 4. Revised recommendations
+
+| Parameter | `moderation__daily` | `marts__analytics` |
+|---|---:|---:|
+| Scheduled start | 06:30 | 06:40 |
+| **DAG timeout** | **40 min** | **40 min** |
+| Nominal completion deadline | 07:10 | 07:20 |
+| Bronze/Silver sensor timeout | 10 min | 10 min |
+| Gold sensor timeout | — | 20 min |
+| **dbt execution timeout** | **5 min** | **5 min** |
+| dbt retries | 3 | 3 |
+| **dbt retry delay** | **2 min** | **2 min** |
+
+I would also consider reducing Gold sensor timeouts to **10 minutes**, given the tighter overall execution budget.
+
+This configuration has another advantage: both DAGs have nominal completion deadlines before or at the start of `feed_als_ml_train` at 07:20.
+
+I'm comfortable adopting your proposed limits for topics #8 and #9, provided we explicitly monitor task timeouts and heavy pool queue durations after deployment.
+
+No code changes yet.
+
+
+Q:
+
+› Agree. And lets reduce gold sensor timeout
+
+
+A:
+
+• I’ll record the 10-minute Gold sensor timeout alongside the agreed limits for both DAGs and add the monitoring checks to the rollout notes.
+
+• Recorded **topics #8 and #9 as resolved — OPT-25**.
+
+| Parameter | Both DAGs |
+|---|---:|
+| DAG timeout | 40 min |
+| All external sensor timeouts, including Gold | 10 min |
+| dbt execution timeout | 5 min |
+| dbt retries | 3 |
+| dbt retry delay | 2 min |
+
+Updated rollout monitoring considerations. Implementation pending.
+
+Next is **#10 — Schedule refactoring, shared modules and execution deltas**.
+
+
+Q:
+
+› OK, topic#10, details please
+
+
+A:
+
+• I’ll trace the schedule constants, sensor offsets, and date templates across the five DAGs. I’ll separate the changes needed for rescheduling from the optional dbt helper refactor.
+
+• ## #10 — Schedule refactoring, shared modules and execution deltas
+
+We have several related changes to make. I've checked the current implementation of all five DAGs and identified some hardcoded time dependencies that would break after rescheduling.
+
+I'd divide this topic into five parts.
+
+## 10.1. Shared schedule modules
+
+Following our established convention, DAGs whose schedules are referenced by downstream DAGs should have separate import-safe modules.
+
+| DAG | Shared module | DAG definition | Required action |
+|---|---|---|---|
+| `entities` | `entities.py` | `entities_dag.py` | Already prepared |
+| `common_metrics` | `common_metrics.py` | `common_metrics_dag.py` | Split |
+| `chats__daily` | — | `chats__daily.py` | Already prepared |
+| `moderation__daily` | `moderation__daily.py` | `moderation__daily_dag.py` | Split |
+| `marts__analytics` | — | `marts__analytics.py` | Keep as is |
+
+Neither `chats__daily` nor `marts__analytics` has identified downstream Airflow consumers, so we don't need separate schedule modules for them.
+
+For example, `moderation__daily.py` would contain:
+
+```python
+"""Shared UTC schedule for moderation__daily and its consumers.
+
+Importing moderation__daily_dag.py would also build the task groups
+and could register the DAG under the importing file.
+"""
+
+DAG_START_HOUR = 6
+DAG_START_MINUTES = 30
+```
+
+## 10.2. Daily-to-daily dependencies
+
+These are straightforward. We should continue using direct `timedelta` calculations based on imported schedule constants.
+
+### Expected execution deltas
+
+| Consumer | Producer | Consumer start | Producer start | Delta |
+|---|---|---:|---:|---:|
+| `common_metrics` | `entities` | 05:40 | 05:35 | 5 min |
+| `chats__daily` | `entities` | 05:45 | 05:35 | 10 min |
+| `marts__analytics` | `common_metrics` | 06:40 | 05:40 | 60 min |
+| `marts__analytics` | `moderation__daily` | 06:40 | 06:30 | 10 min |
+
+The first two dependencies are already parameterized.
+
+In `marts__analytics.py`, we currently have two occurrences of:
+
+```python
+execution_delta=timedelta(hours=3, minutes=5)
+```
+
+And one occurrence of:
+
+```python
+execution_delta=timedelta(0)
+```
+
+I propose replacing these with module-level variables:
+
+```python
+from batch.metrics.common import common_metrics
+from dwh import moderation__daily
+
+DAG_START_HOUR = 6
+DAG_START_MINUTES = 40
+
+COMMON_METRICS_EXECUTION_DELTA = timedelta(
+    hours=DAG_START_HOUR - common_metrics.DAG_START_HOUR,
+    minutes=DAG_START_MINUTES - common_metrics.DAG_START_MINUTES,
+)
+
+MODERATION_EXECUTION_DELTA = timedelta(
+    hours=DAG_START_HOUR - moderation__daily.DAG_START_HOUR,
+    minutes=DAG_START_MINUTES - moderation__daily.DAG_START_MINUTES,
+)
+```
+
+This follows the convention already implemented in `common_metrics` for `entities`.
+
+## 10.3. Daily-to-hourly dependencies
+
+This is the most important part from a correctness perspective.
+
+### PostgreSQL history sensors
+
+Several sensors currently contain hardcoded offsets.
+
+| Location | Current calculation | Required target |
+|---|---|---|
+| `entities_dag.py` | Already parameterized | Processing date, 23:00 |
+| `common_metrics.py` | `-22h 45m` | Processing date, 23:00 |
+| `user_experiments.py` | `-22h 45m` | Processing date, 23:00 |
+| `marts__analytics.py` | `-19h 40m` | Processing date, 23:00 |
+
+For example, simply moving `common_metrics` to 05:40 without adjusting its current delta would produce:
+
+```text
+Data interval start:    Dec 20, 05:40
+Current delta:         -22:45
+Calculated target:      Dec 21, 04:25
+Required target:        Dec 20, 23:00
+```
+
+There is no `postgres_history` execution at 04:25. The sensor would eventually time out.
+
+We already have a suitable implementation in `entities_dag.py`:
+
+```python
+timedelta(
+    hours=DAG_START_HOUR - 23,
+    minutes=DAG_START_MINUTES - PG_HISTORY_MINUTES,
+)
+```
+
+We could introduce the same module-level constant in the other DAGs:
+
+```python
+PG_HISTORY_EXECUTION_DELTA = timedelta(
+    hours=DAG_START_HOUR - 23,
+    minutes=DAG_START_MINUTES - PG_HISTORY_MINUTES,
+)
+```
+
+For `user_experiments.py`, I would pass this delta from `common_metrics` as a function argument because the experiment task groups belong to that DAG.
+
+### User profile sensors
+
+We have already discussed most of these in topics #2 and #3.
+
+| DAG | Task group | Proposed implementation |
+|---|---|---|
+| `chats__daily` | Dashboard | `last_daily_profile_run_date` ✅ |
+| `moderation__daily` | Direct chat victims | `last_daily_profile_run_date` |
+| `marts__analytics` | User push statistics | `last_daily_profile_run_date` |
+| `marts__analytics` | Push dashboard events | `last_daily_profile_run_date` |
+| `marts__analytics` | Audience board | `daily_profile_run_dates` ✅ |
+| `common_metrics` | Common metrics | Requires attention |
+
+**We have one more profile sensor to consider.**
+
+In [`common_metrics.py`](airflow/dags/batch/metrics/common/common_metrics.py#L224), we still have:
+
+```python
+execution_delta=timedelta(
+    hours=-23,
+    minutes=15 - DIM_HOURLY_DAG_START_MINUTES,
+)
+```
+
+This currently targets the correct 23:10 partition because `common_metrics` starts at 00:15.
+
+Moving it to 05:40 would break that alignment.
+
+I suggest replacing it with our existing `last_daily_profile_run_date()` helper as well, preserving the current target.
+
+### Other hourly sensors
+
+The following helpers already derive calendar dates independently of the consumer's start hour:
+
+- `get_event_model_sensor()`
+- `get_hourly_execution_dates()`
+- `daily_profile_run_dates()`
+
+Their date calculations require no additional changes.
+
+## 10.4. Experiment execution date templates
+
+I found another hardcoded time assumption in [`user_experiments.py`](airflow/dags/batch/entities/user_experiments.py#L101).
+
+The Spark step name is currently generated using:
+
+```python
+macros.datetime.fromisoformat(ts) + macros.timedelta(hours=23)
+```
+
+After moving `common_metrics`:
+
+| Schedule | Generated timestamp |
+|---|---|
+| 00:15 | Dec 20, 23:15 |
+| 05:40 | Dec 21, 04:40 |
+
+The actual Spark job receives `{{ ds }}`, so its processing date remains correct. However, the EMR step name would become misleading.
+
+I'd fix this by explicitly targeting hour 23 of the processing date:
+
+```python
+run_name = (
+    run_name_prefix
+    + '_{{ data_interval_start.strftime("%Y_%m_%d") }}_23'
+)
+```
+
+## 10.5. Shared dbt task factory
+
+This is a good opportunity to simplify our previous timeout customizations.
+
+Currently, [`get_dbt_run_task()`](airflow/dags/extentions/dbt/operators.py#L93) supports `pool` and `retries`, but lacks `execution_timeout` and `retry_delay`.
+
+I propose adding two optional parameters:
+
+```python
+def get_dbt_run_task(
+    ...
+    execution_timeout: timedelta | None = None,
+    retry_delay: timedelta | None = None,
+) -> DbtRunLocalOperator:
+```
+
+We should only pass these arguments to the operator when explicitly provided, preserving inherited Airflow defaults for existing callers.
+
+Then a heavy model could be configured directly:
+
+```python
+run_direct_chat_victims = get_dbt_run_task(
+    task_id="run__direct_chat_victims",
+    model_name="direct_chat_victims",
+    pool=heavy_dbt_pool,
+    execution_timeout=timedelta(minutes=5),
+    retry_delay=timedelta(minutes=2),
+    dbt_vars=day_vars,
+)
+```
+
+Alternatively, since we agreed that all dbt models in both DAGs have identical timeout and retry settings, we could use DAG-level `default_args` for these settings and only override `pool` for heavy models. This would also affect sensors unless we explicitly configure them separately.
+
+I prefer extending the factory. It allows precise configuration without affecting unrelated task types.
+
+## Summary
+
+| # | Refactoring | Recommendation |
+|---|---|---|
+| 10.1 | Shared schedule modules | Split `common_metrics` and `moderation__daily` |
+| 10.2 | Daily-to-daily dependencies | Direct calculations using shared constants |
+| 10.3 | PostgreSQL history sensors | Parameterize final-hour execution deltas |
+| 10.3 | Profile sensors | Reuse existing helpers, including in `common_metrics` |
+| 10.4 | Experiment step names | Explicitly use processing date and hour 23 |
+| 10.5 | Shared dbt factory | Add optional timeout and retry delay parameters |
+
+All these changes preserve the existing processing logic and task dependency structure.
+
+No code changes yet.
+
+
+Q:
+
+› Yes, it is rather big topic to consider. But I thing you are did a great job and I agree with your recommendatoins. One little thing though: where we set emr step name that should be corrected?
+
+
+A:
+
+• I’ll check the exact lines where the name is built and passed to EMR and Spark.
+
+• In [`airflow/dags/batch/entities/user_experiments.py`, lines 99–102](airflow/dags/batch/entities/user_experiments.py#L99), inside `_experiment_group()`:
+
+```python
+run_name = (
+    run_name_prefix
+    + '_{{(macros.datetime.fromisoformat(ts) + macros.timedelta(hours=23)).strftime("%Y_%m_%d_%H")}}'
+)
+```
+
+It is subsequently used twice at [lines 107–110](airflow/dags/batch/entities/user_experiments.py#L107):
+
+```python
+steps=fill_args(
+    SPARK_STEPS_BATCH_TEMPLATE,
+    run_name,
+    "--name", run_name,
+```
+
+- Line 109 sets the EMR step name.
+- Line 110 sets the Spark application name.
+
+Both experiment branches share this code, with different prefixes defined at lines 165 and 176.
+
+For a December 20 processing date, after moving to 05:40:
+
+| | Generated name |
+|---|---|
+| Current logic | `userExperimentsConfigService_2026_12_21_04` |
+| Proposed fix | `userExperimentsConfigService_2026_12_20_23` |
+
+The actual processing date remains correct because line 116 passes `{{ ds }}` independently.
+
+I've also recorded the topic #10 decisions as **OPT-26**.
+
+
+Q:
+
+› If we running this dag once a day, the hour should be insignificant here, don't you think?
+
+
+A:
+
+• I’ll check whether any job, monitor, or test relies on the hour suffix before recommending that we drop it.
+
+• Yes, I agree. The hour has no meaningful role in identifying a daily processing job.
+
+I would simplify it to:
+
+```python
+run_name = run_name_prefix + "_{{ ds }}"
+```
+
+Resulting names:
+
+```text
+userExperiments_2026-12-20
+userExperimentsConfigService_2026-12-20
+```
+
+This is simpler, schedule-independent and consistent with the actual processing date passed to Spark.
+
+I found no consumers or tests in the checked repositories relying on the hour suffix.
+
+I'd recommend updating our topic #10.4 decision accordingly.
+
+
+Q:
+
+› OK, with this little correction, we can note your recommendations for this topic as solution
+
+
+A:
+
+• I’ll update OPT-26 to use the processing date alone for both the EMR step and Spark application names.
+
+• Recorded **topic #10 as resolved — OPT-26**, including the corrected date-only naming convention for EMR steps and Spark applications.
+
+All other recommendations remain as agreed. Implementation pending.
+
+Next is **#11 — Future SQL optimizations (OPT-17 and OPT-18)**.
+
+
+Q:
+
+› OK, topic#11, details please
+
+
+A:
+
+• I’ll review both dbt models against the ClickHouse failures and separate what the SQL shows from what we’d need to measure before changing it.
+
+• ## #11 — Future SQL optimizations
+
+We currently have two particularly promising optimization candidates in `gameram-dwh`.
+
+| Proposal | dbt model | Observed peak memory | Observed query duration |
+|---|---|---:|---:|
+| OPT-17 | `users_push_statistics` | 13.88 GiB | 165.43 sec |
+| OPT-18 | `direct_chat_victims` | 17.16 GiB | 15.12 sec |
+
+Our `heavy_dbt_pool` solution addresses resource contention. These proposals address the resource consumption of individual queries.
+
+## 11.1. OPT-17 — `users_push_statistics`
+
+[Source SQL](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/users_push_statistics.sql)
+
+### Problem A — Sevenfold profile expansion
+
+The model explicitly creates seven rows for every user profile:
+
+```sql
+arrayMap(x -> query_date - x, range(7)) as date_interval
+```
+
+followed by:
+
+```sql
+array join date_interval
+```
+
+For illustration:
+
+| Input profiles | Intermediate rows |
+|---:|---:|
+| 1 million | 7 million |
+| 5 million | 35 million |
+| 10 million | 70 million |
+
+These intermediate rows carry profile attributes including age, country, region, language and identifiers.
+
+Your production error explicitly mentions `ArrayJoinTransform`, making this a particularly interesting candidate.
+
+### Problem B — Potentially unnecessary intermediate rows
+
+Looking further at the model, the expanded profiles are used for two purposes:
+
+1. Enriching existing push statistics with profile attributes.
+2. Generating zero-valued statistics for active profiles without push events.
+
+However, the second case explicitly restricts processing to:
+
+```sql
+where
+    event_date = query_date
+    and user_profile.is_active_profile
+```
+
+This suggests an alternative implementation:
+
+- Start from existing push counts for the seven-day interval.
+- Join the required profile attributes using entity identifiers.
+- Join activity information using entity identifiers and event dates.
+- Calculate active profiles without pushes separately for the processing date.
+
+This could eliminate the need to expand the entire profile population across seven days.
+
+### Problem C — Cross join
+
+The model also contains:
+
+```sql
+from active_profiles_without_push_events as active_profiles
+
+cross join push_types
+```
+
+This produces another multiplication of intermediate rows.
+
+It may be required by the business logic. We should investigate whether aggregation before expansion could reduce its cost while preserving the resulting metrics.
+
+### Problem D — Join configuration
+
+Interestingly, this model already uses:
+
+```sql
+"join_algorithm": "'grace_hash'",
+"grace_hash_join_initial_buckets": 3,
+```
+
+Someone has apparently already considered join resource consumption.
+
+We should benchmark alternative bucket counts and inspect memory versus disk I/O, alongside the structural SQL improvements.
+
+---
+
+## 11.2. OPT-18 — `direct_chat_victims`
+
+[Source SQL](https://gitlab.gameram.com/gameram/gameram-dwh/-/blob/c819654e2a636c445941939d4925275cfaf9e318/gameram_dbt/models/marts/analytics/moderation/direct_chat_victims.sql)
+
+### Problem A — Historical data processing
+
+The model reads historical records from:
+
+- `permanent_banned_users`
+- `int_chat_message_events`
+- `user_profile_history`
+
+Several source filters effectively have only an upper date boundary:
+
+```sql
+execution_date < interval_end_date
+```
+
+This means the volume of eligible historical data can increase continuously as the project grows.
+
+The model is incremental in terms of its output partitions, while its input processing potentially covers the entire history.
+
+### Problem B — Joining historical profile records
+
+The model uses:
+
+```sql
+left join user_profile_history
+    on profile_anchors.account_id = user_profile_history.account_id
+    and (
+        toStartOfDay(toDateTime(user_profile_history.execution_date))
+        + interval user_profile_history.execution_hour hour
+    ) <= profile_anchors.profile_as_of_date_time
+```
+
+It then selects the latest matching profile using:
+
+```sql
+qualify
+    row_number() over (
+        partition by ...
+        order by
+            user_profile_history.execution_date desc,
+            user_profile_history.execution_hour desc
+    ) = 1
+```
+
+This can produce many intermediate matches per account before retaining a single profile.
+
+### Proposed optimization — ASOF JOIN
+
+We have already seen a suitable pattern in `push_dashboard_events`:
+
+```sql
+asof left join user_profile_history
+    on profile_anchors.account_id = user_profile_history.account_id
+    and profile_anchors.profile_as_of_date_time
+        >= user_profile_history.profile_at
+```
+
+This is a natural candidate for retrieving the latest profile available at a particular timestamp.
+
+We would need to verify equivalent behavior for duplicate timestamps, missing profiles and nullable values.
+
+### Problem C — Historical chat event joins
+
+The model reads `int_chat_message_events` separately for read and write events.
+
+A possible improvement would be to identify relevant banned accounts first, then restrict historical message processing to those accounts before performing expensive joins.
+
+We must preserve the existing ban episode boundaries, particularly for repeatedly banned users.
+
+---
+
+## 11.3. Additional candidates
+
+I would also add two lower-priority proposals.
+
+| Proposal | Model | Investigation |
+|---|---|---|
+| OPT-27 | `audience_daily` | Historical profile joins, full-history aggregation and rebuild costs |
+| OPT-28 | `push_dashboard_events` | Historical profile loading, ASOF joins, rolling recomputation and memory consumption |
+
+Both have demonstrated substantial memory consumption and user-reported failures.
+
+## 11.4. Validation requirements for the future optimization task
+
+For every proposed SQL optimization, I recommend collecting:
+
+| Metric | Purpose |
+|---|---|
+| Peak memory usage | Primary optimization objective |
+| Query duration | Execution performance |
+| Read rows and bytes | Source scanning efficiency |
+| Intermediate row counts | Join and expansion efficiency |
+| Temporary disk usage | Memory-to-disk trade-offs |
+| Query execution plan | Identify expensive operations |
+| Result equivalence | Preserve business logic |
+
+We should benchmark identical processing dates and input datasets, including high-activity periods, with isolated execution where possible.
+
+## 11.5. Proposed priorities
+
+| Priority | Model | Motivation |
+|---|---|---|
+| P1 | `users_push_statistics` | Almost daily failures, long execution, sevenfold expansion |
+| P1 | `direct_chat_victims` | Highest observed memory consumption |
+| P2 | `audience_daily` | High memory consumption and historical data growth |
+| P2 | `push_dashboard_events` | Memory consumption and timestamp correctness |
+
+**My recommendation for topic #11:** expand OPT-17 and OPT-18 with these findings, introduce OPT-27 and OPT-28, and explicitly mention all four proposals in the future optimization task handoff.
+
+All SQL modifications remain outside the scope of MLDE-183.
+
+
+Q:
+
+› Valid points, thanks! Agree, lets add it to future optimization work
+
+
+A:
+
+• I’ll expand OPT-17 and OPT-18, add the two follow-up models, and link all four proposals from the handoff notes.
+
+• Recorded **topic #11 as resolved**.
+
+| Priority | Proposal | Model |
+|---|---|---|
+| P1 | OPT-17 | `users_push_statistics` |
+| P1 | OPT-18 | `direct_chat_victims` |
+| P2 | OPT-27 | `audience_daily` |
+| P2 | OPT-28 | `push_dashboard_events` |
+
+Added optimization hypotheses, supporting evidence, benchmarking requirements and correctness checks. OPT-29 consolidates the future task handoff.
+
+No SQL changes in the current scope.
+
+Next is **#12 — Rollout considerations**, the final discussion topic.
+
+
+Q:
+
+› OK, topic#12, details please
+
+
+A:
+
+• I’ll check the rollout notes and simulate how Airflow handles the five schedule changes, especially whether the first new runs repeat a processing date or miss an upstream dependency.
+
+• ## Topic #12 — Rollout considerations
+
+I see four things we should address before deploying these changes to production.
+
+### 12.1. Catchup and duplicate processing
+
+This is probably the most important one.
+
+All five DAGs have `catchup=True`. Moving their schedules forward can cause Airflow to process the same calendar date twice.
+
+I verified this locally using Airflow 2.10.3's `CronDataIntervalTimetable`.
+
+Suppose we deploy on December 21, after all five DAGs have successfully processed December 20.
+
+| DAG | Old schedule | New schedule | First new processing date |
+|---|---:|---:|---|
+| `entities` | 00:15 | 05:35 | Dec 20 |
+| `common_metrics` | 00:15 | 05:40 | Dec 20 |
+| `chats__daily` | 04:20 | 05:45 | Dec 20 |
+| `moderation__daily` | 03:20 | 06:30 | Dec 20 |
+| `marts__analytics` | 03:20 | 06:40 | Dec 20 |
+
+**All five DAGs would process December 20 again.**
+
+Airflow considers these different logical dates because their time components differ. Our processing jobs generally use `{{ ds }}`, which remains identical.
+
+This deserves particular attention because:
+
+- `user_experiments` moves between DAGs and rebuilds existing data.
+- Several dbt models use `depends_on_past=True`.
+- Reprocessing creates additional ClickHouse workload.
+- Simply pausing DAGs until tomorrow won't prevent catchup.
+
+**Recommendation:** Prepare an explicit migration procedure. Allow controlled reprocessing only after verifying that all affected writes are safe to repeat.
+
+### 12.2. Historical upstream dependencies
+
+Consider `compactions`, whose schedule changes from `:15` to `:01`.
+
+The first `moderation__daily` run after deployment may need to check partitions produced under both schedules.
+
+| Hour | Actual upstream logical date | Expected by updated sensor |
+|---|---|---|
+| 08 | 08:15 | 08:01 |
+| 09 | 09:15 | 09:01 |
+| 10 | 10:01 | 10:01 |
+| 11 | 11:01 | 11:01 |
+
+The first two sensors would wait for nonexistent runs, eventually timing out.
+
+The same general problem applies to historical daily dependencies when their schedules change.
+
+**Recommendation:** Support historical schedule alignment where necessary. For daily compaction sensors, resolve each hourly partition against the applicable upstream schedule, preserving our agreed empty-partition and failure handling.
+
+We already have a similar compatibility mechanism for `dimensions__hourly` profile sensors.
+
+### 12.3. Deployment order
+
+Our deployment involves several interconnected changes, including renamed Python modules, shared schedule constants, sensor implementations and a new Airflow pool.
+
+I suggest the following rollout sequence.
+
+1. Create `heavy_dbt_pool` with **one slot** in MWAA.
+2. Allow existing runs to finish.
+3. Pause affected DAGs before deployment.
+4. Deploy the coordinated changes.
+5. Verify DAG imports, schedules, task dependencies and pool assignments.
+6. Verify the next scheduled logical dates.
+7. Resume execution according to the agreed migration procedure.
+
+This is particularly important because S3 synchronization does not guarantee atomic updates of all DAG files.
+
+### 12.4. Post-deployment monitoring
+
+For the first several daily executions, I would monitor:
+
+| Metric | Expected outcome |
+|---|---|
+| Heavy dbt task concurrency | At most 1 |
+| ClickHouse exception code 241 | Ideally zero |
+| ClickHouse memory consumption | Sufficient headroom below 27.69 GiB |
+| External sensor timeouts | Zero under normal conditions |
+| Heavy pool queue duration | Within DAG time budgets |
+| `moderation__daily` completion | Before 07:10 UTC, assuming timely start |
+| `marts__analytics` completion | Before 07:20 UTC, assuming timely start |
+| Processing dates | No unintended duplicates or gaps |
+
+We should also prepare a rollback procedure covering the coordinated DAG and helper-module changes.
+
+---
+
+### My recommendation
+
+| Item | Proposed handling |
+|---|---|
+| 12.1. Duplicate processing | Investigate further before deciding |
+| 12.2. Historical dependencies | Address in implementation where required |
+| 12.3. Deployment order | Document in MR rollout instructions |
+| 12.4. Monitoring | Document in MR rollout instructions |
+
+I've recorded the timetable simulation results in our task notes as `VAL-55`. No code changes made.
+
+I suggest we discuss **12.1 first**, particularly whether we can safely allow a single repeated processing day.
+
+
+Q:
+
+› OK, get it, it is hard problem indeed. But I think we could solve '12.1' by setting 'catchup=false', couldn't we?
+
+
+A:
+
+• I’ll test `catchup=False` at a few cutover times to see when it prevents a repeat and when it could skip a day.
+
+• Yes, **`catchup=False` could solve this problem, provided we coordinate the deployment timing.**
+
+I tested this locally with Airflow 2.10.3, assuming December 20 was the last successfully processed date.
+
+| Deployment time (UTC) | Next processing date | Result |
+|---|---|---|
+| Dec 21, 05:00 | Dec 20 | Duplicate |
+| Dec 21, 08:00 | Dec 20 | Duplicate |
+| Dec 22, 06:00 | Dec 20 or 21, depending on DAG | Inconsistent |
+| Dec 22, 06:41 | Dec 21 | Correct |
+| Dec 23, 05:34 | Dec 21 | Correct |
+| Dec 23, 07:00 | Dec 22 | Missing day |
+
+The reason is that `catchup=False` makes Airflow select the latest completed data interval. That interval can still correspond to an already processed date.
+
+### Proposed rollout procedure
+
+1. Let all five DAGs finish on December 21.
+2. Pause them.
+3. Deploy updated schedules with `catchup=False` on December 22 after 06:40 UTC.
+4. Verify the next logical dates in Airflow.
+5. Unpause the DAGs and monitor execution.
+6. Restore `catchup=True` after successful execution.
+
+### Should we keep `catchup=False` permanently?
+
+I would prefer to retain `catchup=True` for these DAGs under normal operation. An extended MWAA outage could otherwise result in missing daily partitions, especially problematic for models with historical dependencies.
+
+**My recommendation for topic #12.1:** temporarily disable catchup during a controlled migration, then restore it. This addresses duplicate processing without compromising our normal recovery behavior.
+
+
+Q:
+
+› Yes, exactly my thoughts, thanks. Lets note it as solution for 12.1 problem
+
+
+A:
+
+• I’ll use the work-notes skill to record the agreed cutover procedure and the checks before restoring `catchup=True`.
+
+• Recorded **topic #12.1 as resolved** in `ROL-02`, including the temporary `catchup=False` procedure, deployment window, validation steps and restoration of `catchup=True`.
+
+Also linked it to the MR rollout considerations.
+
+Next is **#12.2 — Historical upstream dependencies**.
+
+
+Q:
+
+› for other subproblems of #12 I accept your propositions
+
+
+A:
+
+• I’ll record your approval of #12.2–12.4 and link the implementation and rollout steps to the MR notes.
+
+• Recorded all remaining decisions.
+
+| Topic | Decision | Status |
+|---|---|---|
+| 12.1 | Temporary `catchup=False` | Agreed |
+| 12.2 | Historical schedule compatibility | Agreed |
+| 12.3 | Deployment order and rollback | Agreed |
+| 12.4 | Post-deployment monitoring | Agreed |
+
+All linked to MR rollout considerations.
+
+**All 12 discussion topics are now resolved.** We can proceed to implementation, step by step.
+
+
+Q:
+
+› OK, lets do moderation__daily
+
+
+A:
+
+• I’ll check the current `moderation__daily` DAG, its sensors and downstream consumers, then implement the agreed changes and run focused tests.
+
+• `marts__analytics` currently starts at 03:20 and waits two hours for bans. That wait would expire before moderation starts at 06:30. I’ll adjust that one downstream sensor to follow moderation’s schedule and leave the full marts review for the next step.
+
+• The DAG now uses the final profile hour of the processing date and assigns only `direct_chat_victims` to `heavy_dbt_pool`. I’m updating the shared compaction sensor so each topic can check all 24 hours in one query, including days that span the schedule change.
+
+• The local Airflow check confirmed all eight tasks, the 23:10 profile target and the same-day ban dependency. A SQLite test also passed with a mix of old and new compaction runs. I’ll add a regression test that changes the schedule in memory so the downstream check stays flexible.
+
+• **`moderation__daily` is ready for review.**
+
+| Parameter | Before | After |
+|---|---|---|
+| Schedule (UTC) | 03:20 | 06:30 |
+| DAG timeout | 4 hours | 40 min |
+| Sensor timeout | 1–2 hours | 10 min |
+| dbt execution timeout | 2 hours | 5 min |
+| dbt retries | 3 | 3 |
+| dbt retry delay | 5 min | 2 min |
+| Max active tasks | 6 | 6 |
+| Max active runs | 1 | 1 |
+
+Additional changes:
+
+- Separated schedule constants from DAG construction.
+- Fixed empty partition handling and historical compaction alignment.
+- Corrected the profile sensor to target the final hour of the processing day.
+- Assigned `direct_chat_victims` to `heavy_dbt_pool`.
+- Updated the downstream `marts__analytics` ban sensor, temporarily accommodating its earlier start until its own review.
+
+**Validation:** 18 tests and 18 subtests passed. Local Airflow parsing, serialization, SQLite sensor checks, Black and compilation passed.
+
+**Deployment prerequisite:** Create `heavy_dbt_pool` with one slot. Catchup remains enabled until the agreed rollout procedure.
+
+Task notes updated. Changes are uncommitted.
+
+
+Q:
+
+› in dag definition I see this: '''default_args={"retries": 2, "execution_timeout": timedelta(hours=2)},''', timeout is wrong?
+
+
+A:
+
+• Yes, the default is outdated.
+
+- **dbt tasks** explicitly override it with `execution_timeout=timedelta(minutes=5)`.
+- **Sensors** inherit the two-hour execution timeout, although their separate `timeout` is 10 minutes.
+- **DAG** has a 40-minute timeout.
+
+I'd simplify it to:
+
+```python
+default_args={"retries": 2},
+```
+
+All dbt tasks already have explicit execution timeouts, and sensors have their own timeout settings. The two-hour default is redundant and misleading.
+
+
+Q:
+
+› ok, fix it, please
+
+
+A:
+
+• I’ll remove the two-hour default and verify that the dbt tasks and sensors keep their agreed timeouts.
+
+• Fixed.
+
+```python
+default_args={"retries": 2},
+```
+
+Verified that dbt tasks retain their 5-minute execution timeout and sensors retain their 10-minute timeout. Tests passed.
+
+
+Q:
+
+› OK, now we can do 'marts__analytics'?
+
+
+A:
+
+• I’ll check the current marts dependencies and apply the agreed 06:40 schedule, resource limits and sensor changes. I’ll also verify the upstream timing against the coordinated daily schedule.
+
+• I confirmed that marts has two waits on `common_metrics` and one on moderation’s ban task. I’ll move `entities` and `common_metrics` with marts as agreed, and preserve the audience group’s 24-hour checks while the two push models wait for the final profile hour.
+
+• Local Airflow parsing confirmed 14 sensors and 11 dbt tasks in marts. The two push waits target 23:10 on the processing date, and the audience wait covers all 24 profile hours. I’ll now test historical runs and verify the Spark and EMR names for both experiment branches.
+
+• The focused suite passed, including historical date selection and both experiment names. I’ll compare the task IDs and dependency edges with the committed DAGs to catch any unintended graph changes.
+
+• **`marts__analytics` is ready for review**, together with the agreed upstream changes.
+
+### Updated schedule
+
+| DAG | Before (UTC) | After (UTC) |
+|---|---|---|
+| `entities` | 00:15 | 05:35 |
+| `common_metrics` | 00:15 | 05:40 |
+| `chats__daily` | 05:45 | Unchanged |
+| `moderation__daily` | 06:30 | Unchanged |
+| `marts__analytics` | 03:20 | 06:40 |
+
+### `marts__analytics` parameters
+
+| Parameter | New value |
+|---|---|
+| DAG timeout | 40 min |
+| Sensor timeout | 10 min |
+| dbt execution timeout | 5 min |
+| dbt retries | 3 |
+| dbt retry delay | 2 min |
+| Max active tasks | 6 |
+| Max active runs | 1 |
+
+Assigned `users_push_statistics`, `push_dashboard_events` and `audience_daily` to `heavy_dbt_pool`.
+
+### Additional changes
+
+- Corrected profile and PostgreSQL history sensor targets.
+- Added historical schedule compatibility for daily dependencies using `execution_date_fn`.
+- Separated `common_metrics` schedule from DAG construction.
+- Updated experiment EMR and Spark names to use `{{ ds }}`.
+- Updated README and task notes.
+
+### Validation
+
+- 20 tests and 20 subtests passed.
+- Verified all four affected DAGs retain their task IDs and dependency graphs.
+- Verified historical and current schedule alignment using local Airflow and SQLite.
+- Black, compilation and diff checks passed.
+
+No production execution or deployment. Changes are uncommitted.
+
+
+Q:
+
+› in external_tasks we should explicitly declare reason why we use two dates (old, new) for sensors. The reason is: compatibility with previous airflow schedule that was changed in MLDE-183
+
+
+A:
+
+• I’ll add the MLDE-183 context to the shared date resolver so it’s clear why the sensors check both schedules.
+
+• Updated the `_resolve_run_dates()` docstring in `external_tasks.py` to explicitly reference MLDE-183 and explain why sensors check both historical and current schedules.
+
+No behavioral changes. Formatting and compilation passed.
+
+
+Q:
+
+› Great! Approved and commited
+
+
+A:
+
+• I’ll verify the commit, update the task notes and check which Gold DAG is next.
+
+• Verified commit `7a0ad5fa`. Working tree is clean, and task notes are updated.
+
+**Gold progress: 4 of 17 DAGs reviewed.**
+
+I suggest `games_metrics` next. It runs daily at 02:15 UTC and depends on `compactions_daily_sensors` and `postgres_dumps`.
+
+Ready for its statistics.
+
+
+Q:
+
+› Sorry, it'll have to wait. Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation and verify the exported messages.
