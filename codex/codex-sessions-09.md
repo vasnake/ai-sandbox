@@ -4458,3 +4458,1958 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation and verify the exported messages.
+
+## airflow schedule
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the latest branch notes and commits to confirm where we left off.
+
+• Hi! Welcome back.
+
+We're working on **MLDE-183 — Airflow schedule balancing**.
+
+### Progress
+
+| Category | Reviewed | Remaining |
+|---|---:|---:|
+| Infrastructure | 6/6 | 0 |
+| Bronze | 5/5 | 0 |
+| Silver | 7/7 | 0 |
+| Gold | 4/17 | 13 |
+| **Total** | **22/35** | **13** |
+
+Yesterday we completed `moderation__daily` and `marts__analytics`, coordinated their upstream schedules, addressed empty partitions and historical schedule compatibility, and agreed on the dedicated `heavy_dbt_pool`.
+
+All changes are committed. Working tree is clean.
+
+### Next DAG — `games_metrics`
+
+- **Category:** Gold
+- **Schedule:** Daily at 02:15 UTC
+- **Upstream:** `compactions_daily_sensors`, `postgres_dumps`
+- **DAG timeout:** 2 hours
+- **Max active runs:** 3
+- **Max active tasks:** 6
+
+Ready for its deployed version statistics.
+
+
+Q:
+
+› DAG games_metrics, deployed version stats:
+'''
+Total Tasks	13
+Total Task Groups	3
+ExternalTaskSensors	7
+S3KeySensors	2
+EmrAddStepsOperators	2
+EmrStepSensors	2
+'''; '''
+Max Run Duration	00:07:36
+Mean Run Duration	00:05:41
+Min Run Duration	00:03:44
+''';
+Nothing special about this DAG?
+
+
+A:
+
+• I’ll trace the upstream waits, Spark jobs and downstream consumers to check whether anything needs special handling before we change the schedule.
+
+• Mostly straightforward, but I found **two things worth our attention**.
+
+## 1. Dependencies
+
+### Upstream
+
+| DAG | Dependency | Target |
+|---|---|---|
+| `compactions_daily_sensors` | `post-event-queue` | Processing day |
+| | `status-event` | Processing day |
+| | `game-event` | Processing day |
+| | `ui-event` | Processing day |
+| | `post-seen-queue` | Processing day |
+| `postgres_dumps` | `post` | 23:10 UTC |
+| | `game` | 23:10 UTC |
+
+I verified these dependencies against the Spark implementation. All seven are legitimate.
+
+### Downstream
+
+No direct downstream Airflow DAGs found.
+
+## 2. Execution pipeline
+
+Two sequential Spark jobs:
+
+| Job | Executors | Cores per executor | Memory per executor |
+|---|---:|---:|---:|
+| `GamesMetricsBuilderJob` | 2 | 4 | 3 GB |
+| `GamesMetricsExporterJob` | 1 | 2 | 2 GB |
+
+The first calculates 14 game metrics and writes them to S3. The second exports them to `analytics.games_metrics` in ClickHouse.
+
+Nothing particularly concerning about this workload.
+
+## 3. Issues found
+
+### Hardcoded PostgreSQL dump offset
+
+In `games_metrics_helper.py`:
+
+```python
+-timedelta(hours=20, minutes=45)
+```
+
+This assumes the current 02:15 schedule. We should derive it from the DAG start parameters, preserving the final hourly partition.
+
+### Potential duplicate data during replay
+
+The ClickHouse exporter uses:
+
+```scala
+.mode(SaveMode.Append)
+```
+
+I found no explicit deletion before insertion. Whether replay produces persistent duplicates depends on the ClickHouse table engine and configuration.
+
+This makes our temporary `catchup=False` rollout procedure particularly relevant.
+
+## 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---|---|
+| Schedule | 02:15 | **09:25 UTC** |
+| DAG timeout | 2 hours | 20 min |
+| Max active runs | 3 | 1 |
+| Max active tasks | 6 | 7 |
+| External sensor timeout | 60 min | 10 min |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 10 min |
+| Catchup | True | True |
+| Layer tag | Missing | `gold` |
+
+Seven active tasks would accommodate all seven initial dependency checks concurrently.
+
+09:25 places the DAG in the low-activity period, with 20 minutes before `streaming_emr_restart` at 09:45.
+
+Additionally:
+- Apply our standard `prep` refactoring.
+- Simplify date templates using `{{ ds }}`.
+- Support historical upstream schedules.
+- Record the ClickHouse append behavior in rollout considerations.
+
+Statistics and findings recorded. No code changes yet.
+
+
+Q:
+
+› OK, understood. I have these concerns: you didn't perform 'prep'; emr sensor timeout should be at least 20 min; dag timeout at least 30 min; and would it be better if we switch to our new shiny 'get_daily_compaction_sensor'?
+
+
+A:
+
+• I missed `prep` in the first pass. I’ll apply it now, set the DAG timeout to 30 minutes and both EMR sensor timeouts to 20 minutes, and check what switching compaction sensors would change.
+
+• The checks passed at 02:15 and a simulated 09:25. Both schedules target the correct 23:00 S3 partition and 23:10 dump run. I also found that switching sensors would bypass `compactions_daily_sensors` without reducing the 13 tasks in `games_metrics`.
+
+• ### 1. Prep and timeouts — done
+
+I missed `prep` earlier. Now applied:
+
+- Descriptive docstring and `gold` tag.
+- Removed the hardcoded PostgreSQL dump offset.
+- DAG timeout — **30 minutes**.
+- Both EMR sensor timeouts — **20 minutes**.
+- Schedule and concurrency unchanged for now.
+
+All six tests and 16 subtests passed.
+
+### 2. Switching to `get_daily_compaction_sensor`
+
+Yes, I would recommend it.
+
+Currently:
+
+```text
+compactions
+    ↓
+compactions_daily_sensors
+    ↓
+games_metrics
+```
+
+Proposed:
+
+```text
+compactions
+    ↓
+games_metrics
+```
+
+| Property | Current | Proposed |
+|---|---|---|
+| Sensor tasks in `games_metrics` | 5 | 5 |
+| Intermediate DAG dependency | Yes | No |
+| Empty partition support | Yes | Yes |
+| Historical compaction schedules | Indirect | Direct |
+| Failure detection | Through intermediate DAG | Immediate on poke |
+
+The new sensor already handles all 24 hourly partitions in one query per poke, including empty partitions and historical schedule compatibility.
+
+There is one particularly interesting implication. **`games_metrics` appears to be the last active direct consumer of `compactions_daily_sensors`.**
+
+If confirmed, switching could make that entire 418-task DAG redundant. We should investigate its remaining consumers separately before considering retirement.
+
+My recommendation is to switch `games_metrics` now and record the potential retirement of `compactions_daily_sensors` as a separate optimization proposal.
+
+I haven't applied the sensor switch yet, pending your agreement.
+
+
+Q:
+
+› Agree. I think we should switch, add the note about compactions_daily_sensors retirement, and mark it as 'deprecated' in code. How's that?
+
+
+A:
+
+• I’ll switch `games_metrics` to direct compaction checks, verify the remaining references, and mark `compactions_daily_sensors` as deprecated in Airflow while keeping it scheduled. I’ll use the work-notes skill to record the retirement proposal.
+
+• All five direct sensors passed their checks, and `games_metrics` still has 13 tasks with the same IDs. I found no remaining active consumer in the repository. I’ll record the archived caller and the external checks needed before retirement.
+
+• Agreed, implemented all three changes.
+
+- **`games_metrics`** now uses `get_daily_compaction_sensor` directly for all five topics, preserving existing task IDs.
+- **`compactions_daily_sensors`** is marked `deprecated` in its docstring and Airflow tags. It remains scheduled.
+- **OPT-30** records the retirement proposal, including evidence, potential savings of 418 tasks daily and required verification before removal.
+
+No remaining active consumers were found in the repository.
+
+**Validation:** 10 tests and 16 subtests passed. DAG serialization and schedule checks passed.
+
+One remaining decision for `games_metrics` is the proposed move to **09:25 UTC**, with one active run and seven active tasks.
+
+
+Q:
+
+› OK, about dag start time. Show me current situation with schedule for all daily dags, please
+
+
+A:
+
+• I’ll check the active DAG inventory against the current branch and sort the daily schedules by UTC start time, including the deprecated DAG while it’s still scheduled.
+
+• Here is the current schedule on our **MLDE-183 feature branch**, including all changes made so far.
+
+### Daily DAGs — 20 DAGs, 21 scheduled runs
+
+| # | DAG | Schedule (UTC) | Layer | Status |
+|---:|---|---|---|---|
+| 1 | `games_series` | 00:15 | Gold | Pending |
+| 2 | `games_w2v_graph` | 00:15 | Gold | Pending |
+| 3 | `top_content` | 00:15 | Gold | Pending |
+| 4 | `compactions_daily_sensors` | 00:35 | Silver | Deprecated |
+| 5 | **`games_metrics`** | **02:15** | Gold | In progress |
+| 6 | `entities` | 05:35 | Silver | Reviewed |
+| 7 | `common_metrics` | 05:40 | Gold | Reviewed |
+| 8 | `chats__daily` | 05:45 | Gold | Reviewed |
+| 9 | `moderation__daily` | 06:30 | Gold | Reviewed |
+| 10 | `marts__analytics` | 06:40 | Gold | Reviewed |
+| 11 | `clickhouse__kafka_staging` | 06:50 | Silver | Reviewed |
+| 12 | `gyml_basic_index` | 07:11 | Gold | Pending |
+| 13 | `feed_als_ml_train` | 07:20 | Gold | Pending |
+| 14 | `clickhouse_backup` | 07:55 | Infra | Reviewed |
+| 15 | `entities__dbt_daily` | 08:45 | Silver | Reviewed |
+| 16 | `streaming_emr_restart` | 09:45 | Infra | Reviewed |
+| 17 | `adjoe_reports__daily` | 10:45 | Bronze | Reviewed |
+| 18 | `postgres_dump_retention` | 11:45 | Infra | Reviewed |
+| 19 | `emr_clusters_terminate` | 17:55, 21:55 | Infra | Reviewed |
+| 20 | `ml_training_ec2` | 20:55 | Infra | Reviewed |
+
+Excluded weekly, hourly, more frequent and paused DAGs.
+
+### Low-activity window — 05:00–10:00 UTC
+
+| Hour | Scheduled DAGs | Start minutes |
+|---|---:|---|
+| 05 | 3 | :35, :40, :45 |
+| 06 | 3 | :30, :40, :50 |
+| 07 | 3 | :11, :20, :55 |
+| 08 | 1 | :45 |
+| 09 | 1 | :45 |
+
+We still have **six daily Gold DAGs** to accommodate or reconsider, including `games_metrics`.
+
+From the daily schedule alone, **08:00–09:45 looks the least occupied**. We should also account for hourly workloads and reserve space for potentially heavier DAGs such as `games_w2v_graph` and `feed_als_ml_train`.
+
+
+Q:
+
+› 8:35 looks good, OK?
+
+
+A:
+
+• I’ll set `games_metrics` to 08:35 UTC and verify that the sensors still target the right partitions. I’ll also check the timing against the neighboring daily runs.
+
+• Yes, **08:35 UTC** looks good. Schedule updated.
+
+With the observed maximum duration of 7m 36s, it would finish around 08:43, before `entities__dbt_daily` starts at 08:45.
+
+All sensor targets verified. Tests passed.
+
+Concurrency remains unchanged at three active runs and six active tasks, pending your decision.
+
+
+Q:
+
+› About concurrency, you think 7 active tasks should be better?
+
+
+A:
+
+• Yes, I would recommend **7 active tasks**.
+
+The DAG has seven independent initial sensors:
+
+- 5 `CompactionPartitionSensor`
+- 2 `ExternalTaskSensor` for PostgreSQL dumps
+
+With `max_active_tasks=6`, one sensor must wait for an available slot. With 7, all can start concurrently, assuming sufficient MWAA capacity.
+
+The two S3 sensors follow their respective PostgreSQL sensors, and both Spark jobs execute sequentially.
+
+Increasing concurrency to seven therefore allows full parallelism without increasing concurrent Spark workload. The actual performance improvement will probably be modest.
+
+I'd also recommend `max_active_runs=1`, given the daily processing schedule and ClickHouse append behavior.
+
+```python
+max_active_runs=1,
+max_active_tasks=7,
+```
+
+
+Q:
+
+› Agree.
+
+
+A:
+
+• I’ll set `games_metrics` to one active run and seven active tasks, then verify the limits and the seven initial sensors in Airflow.
+
+• Updated `games_metrics`:
+
+```python
+max_active_runs=1,
+max_active_tasks=7,
+```
+
+Verified both limits and all seven initial sensors. Tests passed.
+
+**Ready for review.**
+
+
+Q:
+
+› Great, approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the Gold review checkpoint in our task notes.
+
+• Verified commit `e1df34ae`. Working tree is clean, and task notes are updated.
+
+**Gold progress: 5 of 17 DAGs reviewed.**
+
+Next, I suggest `games_series`, scheduled daily at 00:15 UTC. Ready for its statistics.
+
+
+Q:
+
+› DAG games_series, deployed version stats:
+'''
+Total Tasks	4
+Total Task Groups	1
+ExternalTaskSensor	1
+S3KeySensor	1
+EmrAddStepsOperator	1
+EmrStepSensor	1
+'''; '''
+Max Run Duration	00:30:45
+Mean Run Duration	00:16:04
+Min Run Duration	00:08:54
+''';
+task add_step_game_series starts late all the time, the time window for start is about 00:18..00:24
+
+
+A:
+
+• I’ll trace the `game` dump wait and Spark date argument, then check whether the 00:18–00:24 start window matches upstream readiness.
+
+• I found a partition mismatch. The sensors wait for `hour=23`, but Spark reads and writes `hour=00` on the same date. I’ll apply `prep` without changing those hours and verify both targets in Airflow before recommending a fix.
+
+• Interesting case. **I found a mismatch between the partition we wait for and the partition Spark actually reads.**
+
+## 1. Dependencies
+
+### Upstream
+
+| Source | Dependency |
+|---|---|
+| `postgres_dumps` | `game` table |
+| S3 | RAWG game metadata |
+| S3 | RAWG game series |
+
+### Downstream
+
+No direct downstream Airflow DAGs found.
+
+However, the Spark job publishes recommendations to Redis, and I confirmed that the backend recommender service consumes them.
+
+## 2. Partition mismatch
+
+Consider the December 22 run at 00:15 UTC.
+
+| Parameter | Actual value on our branch |
+|---|---|
+| Data interval start | December 21, 00:15 |
+| ExternalTaskSensor target | December 21, 23:10 |
+| S3 marker partition | December 21, hour=23 |
+| Spark input partition | **December 21, hour=00** |
+| Spark output partition | **December 21, hour=00** |
+
+The reason is this template:
+
+```python
+dateRange = '{{macros.datetime.fromisoformat(ts).strftime("%Y-%m-%d %H")}}'
+```
+
+I verified in `GameSeries.scala` that Spark uses this argument for both reading the PostgreSQL dump and constructing the output path.
+
+Consequently, we wait for fresh data and then process data **23 hours older**.
+
+This also makes your observation about the 00:18–00:24 submission time interesting. The DAG spends 3–9 minutes before submitting Spark, potentially waiting for a partition it never uses.
+
+## 3. Preliminary recommendations
+
+I suggest explicitly targeting the final hour of the processing date:
+
+```python
+dateRange = "{{ ds }} 23"
+```
+
+And deriving the sensor offset from the schedule:
+
+```python
+execution_delta=timedelta(
+    hours=DAG_START_HOUR - 23,
+    minutes=DAG_START_MINUTES,
+)
+```
+
+This would align the sensor, Spark input and Spark output independently of DAG start time.
+
+| Parameter | Current | Proposed |
+|---|---|---|
+| Schedule | 00:15 | 09:00 UTC |
+| DAG timeout | 60 min | 45 min |
+| External sensor timeout | 60 min | 10 min |
+| S3 sensor timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 35 min |
+| Max active runs | 1 | 1 |
+| Max active tasks | Inherited | 1 |
+| Catchup | False | False |
+
+All four tasks execute sequentially.
+
+### Future optimization
+
+The Spark job also uses `coalesce(1)` before writing its output. Worth investigating separately for potential loss of parallelism.
+
+---
+
+**Prep completed**, including schedule constants, descriptive docstring and Gold tag. Tests passed.
+
+I would settle the partition mismatch before changing the schedule, particularly because correcting it also changes the S3 output partition.
+
+
+Q:
+
+› I agree with your recommendations, but lets change schedule to 9:35. And we need to build 'dateRange' using last available partition, not hour 23 or 00.
+
+
+A:
+
+• I’ll set the schedule to 09:35 UTC and check how the repository identifies the latest available dump. The sensor, Spark input and output need to agree on one partition, including when a newer dump arrives during the run.
+
+• I’ll use the latest successful dump within the scheduled daily interval as the default. At 09:35 UTC that will usually be `hour=08`. I’ll require both a successful upstream task and an S3 `_SUCCESS` marker, then pass the chosen hour to Spark through XCom.
+
+
+Q:
+
+› Latest successful dump as of the run’s scheduled cutoff, typically 08:00 that morning
+
+
+A:
+
+• I’ll enforce the 09:35 cutoff using the producer task’s completion timestamp. That keeps a delayed run from selecting a dump that finished at 09:36. I’ll test that boundary and the fallback to an earlier successful hour.
+
+• The cutoff tests passed, including a late completion, a missing marker and a fallback across midnight. I’ll now check the serialized DAG and verify that the AWS hook looks up the expected bucket and key using a stubbed S3 client.
+
+
+Q:
+
+› In our hourly jobs we use this pattern of selecting the last partitions
+
+
+A:
+
+• I’ll check how our hourly DAGs select partitions and compare that with the new sensor. If the existing pattern gives us the same cutoff and fallback behavior, I’ll reuse it.
+
+• I found the pattern in `games_recommendation` and `feed_als_ml_train`. Both target a specific hour and wait for it. At 09:35, that would mean waiting for `hour=08` even if it finishes at 09:36. I’ve kept the cutoff you selected, so in that case `games_series` uses the latest earlier successful dump.
+
+• I checked our existing hourly pattern. The closest example is `feed_als_ml_train`, which uses:
+
+```python
+data_interval_end - macros.timedelta(hours=1)
+```
+
+For `games_series`, scheduled at 09:35 UTC, this would target `hour=08`.
+
+There is one important distinction:
+
+| Situation | Existing pattern | Current implementation |
+|---|---|---|
+| 08:00 dump ready | Use 08:00 | Use 08:00 |
+| 08:00 dump delayed | Wait for 08:00 | Use 07:00 if available |
+| 08:00 dump failed | Eventually fail | Use latest successful dump |
+
+I've implemented the latest-successful-dump approach you selected, with a 09:35 cutoff.
+
+However, if you prefer consistency with our hourly jobs and waiting for the expected partition, we can simplify considerably by reusing the existing sensor group and `data_interval_end - 1 hour` template.
+
+All six tests passed. Changes are uncommitted.
+
+
+Q:
+
+› the simpler the better, I apologize for misleading you by using word 'latest', it should be 'current hour', as in existing pattern.
+
+
+A:
+
+• I’ll switch back to the existing dump sensor group and use `data_interval_end - 1 hour` for Spark. At 09:35 UTC, both will target `hour=08` and wait for it if it’s late.
+
+• Simplified using the existing pattern:
+
+```python
+dateRange = (
+    '{{(data_interval_end - macros.timedelta(hours=1)).strftime("%Y-%m-%d %H")}}'
+)
+```
+
+Restored the standard PostgreSQL dump sensor group and removed the custom partition lookup.
+
+Verified for **09:35 UTC**:
+
+| Component | Target |
+|---|---|
+| ExternalTaskSensor | 08:10 UTC |
+| S3 marker | `hour=08` |
+| Spark input/output | `hour=08` |
+
+All four original tasks preserved. Five tests passed.
+
+**Ready for review.**
+
+
+Q:
+
+› Great, approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the Gold review checkpoint.
+
+• Verified commit `212eb51b`. Working tree is clean, and task notes are updated.
+
+**Gold progress: 6 of 17 DAGs reviewed.**
+
+Next, I suggest `games_w2v_graph`, scheduled daily at 00:15 UTC. Ready for its statistics.
+
+
+Q:
+
+› Before we take games_w2v_graph, show me under what keys in redis we store games series? Keys prefix? Template? Examples?
+
+
+A:
+
+• I’ll check the Spark writer and the recommender’s Redis lookup to confirm the exact prefix, key template and example values.
+
+• ## Redis keys — `games_series`
+
+| Parameter | Value |
+|---|---|
+| Prefix | `V1_gser#` |
+| Key template | `V1_gser#{gameId}` |
+| Search pattern | `V1_gser#*` |
+| Redis data type | String |
+| Value | Game series ID (`component`) |
+| Version | `V1` |
+
+### Examples
+
+| Key | Value |
+|---|---|
+| `V1_gser#4` | `7` |
+| `V1_gser#12345` | `12340` |
+| `V1_gser#12346` | `12340` |
+
+The first example comes from the backend integration tests. The others are illustrative.
+
+Games belonging to the same series share the same component ID.
+
+### Implementation
+
+**Producer:** [KeyUtil.scala](etl/src/main/scala/com/gameram/util/KeyUtil.scala#L23)
+
+```scala
+def getGameSeries(gameId: Long): String = {
+  s"$GAME_SERIES_VERSION${VERSION_DELIMITER}gser$KEY_DELIMITER$gameId"
+}
+```
+
+**Writer:** [GameSeries.scala](etl/src/main/scala/com/gameram/batch/games/GameSeries.scala#L183)
+
+```scala
+(
+  getGameSeries(row.getAs[Long]("gameId")),
+  String.valueOf(row.getAs[Long]("component"))
+)
+```
+
+**Consumer:** [FeatureStoreServiceImpl.java](../back/projects/recommender-core/src/main/java/com/gameram/recommender/core/FeatureStoreServiceImpl.java#L380) — `getGameSeries()` retrieves values using `multiGet()`.
+
+### Redis inspection
+
+```redis
+SCAN 0 MATCH V1_gser#* COUNT 1000
+```
+
+```redis
+GET V1_gser#4
+```
+
+```redis
+TTL V1_gser#4
+```
+
+One interesting detail: the keys contain no date or hour component, so changing the DAG schedule does not change the Redis key structure.
+
+
+Q:
+
+› 'rawgio' dump on S3, can you see where it come from? Some script or job?
+
+
+A:
+
+• I’ll trace the `rawgio` S3 paths through the repository and neighboring projects, looking for the script or job that writes them.
+
+• I couldn't find the producer of these dumps.
+
+### What I found
+
+Both paths were introduced on **May 13, 2024**, by Eugene Zhurin in commit `6e9f9629` — `[DEV-2478] game series`.
+
+| S3 path | Contents |
+|---|---|
+| `s3://gameram-data/rawgio/meta` | Game metadata, genres, platforms and RAWG-to-Gameram ID mapping |
+| `s3://gameram-data/rawgio/series` | Relationships between games belonging to the same series |
+
+The [Spark job](etl/src/main/scala/com/gameram/batch/games/GameSeries.scala#L28) simply reads both Parquet datasets.
+
+I searched the workspace and available Git histories, including `data`, `analytics`, `back`, `gameram-dwh` and `gameram-data-deployments`. No ingestion script or scheduled job found.
+
+### My hypothesis
+
+These could be **manually prepared, one-time snapshots** created during DEV-2478. The presence of Gameram-specific IDs indicates additional processing of the original RAWG data.
+
+We could investigate further by checking S3 object modification dates:
+
+```bash
+aws s3 ls s3://gameram-data/rawgio/ --recursive
+```
+
+If all files date back to May 2024, that would strengthen this hypothesis.
+
+I've recorded the finding in our task notes.
+
+
+Q:
+
+› '''s3://gameram-data/rawgio/series/_SUCCESS
+Last modified
+May 7, 2024, 16:13:20 (UTC+03:00)'''
+
+
+A:
+
+• I’ll add the marker timestamp to the provenance notes and compare it with the first `games_series` commit.
+
+• That strongly supports our hypothesis.
+
+| Event | Date |
+|---|---|
+| RAWG series dump created (`_SUCCESS`) | May 7, 2024 |
+| `games_series` implementation committed | May 13, 2024 |
+
+The dump predates the DAG by six days, and its success marker hasn't changed in over two and a half years.
+
+Most likely, this was a one-time data preparation exercise during DEV-2478.
+
+I'd also check `rawgio/meta/_SUCCESS` and the underlying Parquet modification dates.
+
+**Potential future optimization:** investigate whether these aging reference datasets should be refreshed periodically or replaced. Their relevance may deteriorate as new games are released.
+
+Evidence recorded in task notes.
+
+
+Q:
+
+› Yes, it is a candidate for investigation at least, thanks.
+
+
+A:
+
+• I’ll add the RAWG datasets to the follow-up list, with the evidence we have and the questions still open.
+
+• Recorded as **OPT-32 — Investigate RAWG reference data for `games_series`**, including evidence, provenance, freshness and potential impact on recommendation quality.
+
+Deferred to the optimization task.
+
+Ready for `games_w2v_graph` when you are.
+
+
+Q:
+
+› DAG games_w2v_graph, deployed version stats:
+'''
+Total Tasks	4
+Total Task Groups	1
+ExternalTaskSensor	1
+S3KeySensor	1
+EmrAddStepsOperator	1
+EmrStepSensor	1
+'''; '''
+Max Run Duration	00:37:41
+Mean Run Duration	00:12:49
+Min Run Duration	00:09:17
+''';
+once or twice a week spark job takes more than 20 min to finish, but most of the time it needs no more than 10 minutes
+
+
+A:
+
+• I’ll apply `prep` and trace how `games_w2v_graph` selects its dump and writes its results. I’ll use the longer runs you observed when recommending a time slot and timeout.
+
+• I found a mismatch in the opposite direction from `games_series`. Airflow checks `hour=00`, but Spark picks the highest hour directory on that date without checking its `_SUCCESS` marker. At 00:15, the final dump may still be in progress. I’ll record that risk and the recommender’s five-minute refresh schedule.
+
+• Another interesting case. We have a partition mismatch here too, although the Spark job behaves differently from `games_series`.
+
+## 1. Dependencies
+
+### Upstream
+
+| DAG | Dependency |
+|---|---|
+| `postgres_dumps` | `account_games` |
+
+### Downstream
+
+No direct downstream Airflow DAGs found.
+
+However, the backend `GamesGraphService` refreshes its recommendation graph from S3 **every five minutes**, using these paths:
+
+- `s3://gameram-data/games/graph/prod/`
+- `s3://gameram-data/games/graph/backup/`
+
+## 2. Partition mismatch
+
+Consider the December 22 run at 00:15 UTC.
+
+| Parameter | Actual value |
+|---|---|
+| Data interval start | December 21, 00:15 |
+| ExternalTaskSensor target | December 21, 00:10 |
+| S3 marker partition | December 21, hour=00 |
+| Spark input partition | December 21, highest available hour |
+| Spark output partition | December 21 |
+
+The Spark implementation uses:
+
+```scala
+AccountGamesDump(spark).readLastAvailable(range)
+```
+
+I traced this through to `PathUtil.getLastStateByHour()`. It selects the highest numbered hour directory on the specified date, without checking its `_SUCCESS` marker.
+
+This means Spark could read an incomplete final partition.
+
+**Recommendation:** explicitly wait for `hour=23` of the processing date. This guarantees that Spark finds the intended final partition ready.
+
+We can also simplify the Spark argument to `{{ ds }}`, since only the range's end date is used.
+
+## 3. Spark performance
+
+The job performs three potentially expensive operations:
+
+- Word2Vec model training.
+- A cross join of game embeddings to calculate pairwise cosine similarities.
+- Two single-partition JSON exports using `repartition(1)`.
+
+The cross join is particularly interesting because its candidate pair count grows quadratically with the number of games.
+
+Worth investigating during the optimization task. We cannot yet attribute the occasional long runs to any particular operation.
+
+## 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---|---|
+| Schedule | 00:15 | **05:00 UTC** |
+| DAG timeout | 60 min | 60 min |
+| External sensor timeout | 60 min | 10 min |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 45 min |
+| Max active runs | 1 | 1 |
+| Max active tasks | Inherited | 1 |
+| Catchup | False | False |
+
+I suggest 05:00 because it opens the low-activity window and gives us 35 minutes before `entities` starts. The observed mean completion would be around 05:13.
+
+Given the occasional long Spark executions, I would retain the existing one-hour DAG timeout.
+
+---
+
+**Prep completed.** Schedule and execution parameters remain unchanged pending our discussion. Three tests passed.
+
+
+Q:
+
+› I agree with all of your recommendations. But we need to point out in comments or docstring, that spark job don't really need any guarantees from the data partition sensor.
+
+
+A:
+
+• I’ll apply the agreed schedule and timeouts, then document why Airflow waits for `hour=23` even though Spark can select an earlier partition on its own.
+
+• Implemented all agreed changes, including the clarification in the DAG docstring:
+
+> Spark selects the highest hour directory itself and can use an earlier hour without a sensor. It does not check `_SUCCESS`. Airflow waits for the `hour=23` marker so the daily graph uses the completed final snapshot.
+
+| Parameter | Updated value |
+|---|---|
+| Schedule | 05:00 UTC |
+| DAG timeout | 60 min |
+| External sensor timeout | 10 min |
+| S3 marker timeout | 5 min |
+| EMR sensor timeout | 45 min |
+| Max active runs | 1 |
+| Max active tasks | 1 |
+| Spark date argument | `{{ ds }}` |
+
+Recorded the Spark performance investigation as `OPT-33`.
+
+Five tests passed, including year-boundary partition alignment.
+
+**Ready for review.**
+
+
+Q:
+
+› I found two places in spark job where dateRange is used as an argument. Are you sure that our change can't affect data processing?
+
+
+A:
+
+• I’ll trace both uses through the Scala helpers and compare the old and new arguments. I’ll check the input partition and output path separately, since the sensor change can also affect which data Spark reads.
+
+• I double-checked both usages and tested them using the actual Scala implementations. **The `dateRange` simplification is safe for the current Spark implementation.**
+
+### 1. Parsing the argument
+
+[DateUtil.scala](etl/src/main/scala/com/gameram/util/DateUtil.scala#L29) supports both formats.
+
+For a December 22 DAG run:
+
+| | Old argument | New argument |
+|---|---|---|
+| Value | `2026-12-20 00:2026-12-21 00` | `2026-12-21` |
+| `range.start` | Dec 20, 00:00 | Dec 21, 00:00 |
+| `range.end` | Dec 21, 00:00 | Dec 21, 00:00 |
+
+Only `range.start` changes.
+
+### 2. First usage — output path
+
+[GamesGraphW2V.scala:24](etl/src/main/scala/com/gameram/batch/games/GamesGraphW2V.scala#L24)
+
+```scala
+val history = getPathByEnd(date, s"${settings.basePath}/history", byHour = false)
+```
+
+Uses exclusively `range.end.toLocalDate`.
+
+Both arguments produce:
+
+```text
+s3://gameram-data/games/graph/history/dt=2026-12-21/
+```
+
+### 3. Second usage — input data
+
+[GamesGraphW2V.scala:28](etl/src/main/scala/com/gameram/batch/games/GamesGraphW2V.scala#L28)
+
+```scala
+AccountGamesDump(spark).readLastAvailable(range)
+```
+
+Following the implementation chain:
+
+```text
+readLastAvailable(range)
+  → readLastAvailableDF(range)
+    → readLastStateByHourParquet(...)
+      → getPathByEnd(range, path, byHour = false)
+      → getLastStateByHour(...)
+```
+
+Again, `range.start` is never used.
+
+### 4. Verification
+
+I compiled the repository's `DateUtil` and `PathUtil` and tested both arguments against synthetic hourly partition directories.
+
+| Latest available hour | Old selection | New selection |
+|---|---|---|
+| 00 | 00 | 00 |
+| 22 | 22 | 22 |
+| 23 | 23 | 23 |
+
+All nine test cases passed, including year-end and leap-day dates.
+
+### Conclusion
+
+I recommend keeping `{{ ds }}`.
+
+The argument simplification preserves both input and output selection. The new schedule and sensor requirement can intentionally affect data processing by ensuring that the final hourly snapshot is available before Spark starts.
+
+No additional code changes made.
+
+
+Q:
+
+› Great! Approved and commited.
+
+
+A:
+
+• I’ll verify the commit and update the Gold review checkpoint.
+
+• Verified commit `34ab3984`. Working tree is clean, and task notes are updated.
+
+**Gold progress: 7 of 17 DAGs reviewed.**
+
+Next, I suggest `top_content`, scheduled daily at 00:15 UTC. Ready for its statistics.
+
+
+Q:
+
+› OK, before we take top_content, lets move games_w2v_graph to 9:45
+
+
+A:
+
+• I’ll move `games_w2v_graph` to 09:45 UTC and verify that it still targets the previous day’s final dump. I’ll also check the overlap with `streaming_emr_restart`, which starts at the same time.
+
+• Moved `games_w2v_graph` to **09:45 UTC**.
+
+- Previous day's final partition preserved.
+- All four tests passed.
+- Task notes updated.
+
+`streaming_emr_restart` starts simultaneously but targets a separately configured EMR cluster. Possible overlap with `games_series` at 09:35 is noted for monitoring.
+
+Ready for review.
+
+
+Q:
+
+› OK, commited
+
+
+A:
+
+• I’ll verify the 09:45 commit and update the task notes before we move on to `top_content`.
+
+• Verified commit `b4833877`. Working tree is clean, and task notes are updated.
+
+Next DAG: **`top_content`**, daily at 00:15 UTC.
+
+Ready for its statistics.
+
+
+Q:
+
+› DAG top_content, deployed version stats:
+'''
+Total Tasks	15
+Total Task Groups	6
+ExternalTaskSensors	7
+S3KeySensors	6
+EmrAddStepsOperator	1
+EmrStepSensor	1
+'''; '''
+Max Run Duration	00:08:42
+Mean Run Duration	00:07:07
+Min Run Duration	00:05:27
+'''.
+
+
+A:
+
+• I’ll apply `prep` to `top_content` and trace the Spark inputs and downstream consumers. I’ll check whether the sensors cover the same partitions the job reads.
+
+• The dump and profile sensors match Spark’s midnight snapshot. The Kafka sensors check only midnight, while Spark reads whole day directories through the processing date. I’ll verify the exact range before recommending how to align those waits.
+
+• `top_content` has an interesting dependency problem. **The Spark job reads daily Kafka partitions, but Airflow checks only one hour.**
+
+## 1. Upstream dependencies
+
+| DAG | Data source | Current target |
+|---|---|---|
+| `postgres_dumps` | `post` | 00:10 |
+| `postgres_dumps` | `account` | 00:10 |
+| `postgres_dumps` | `post_likes` | 00:10 |
+| `postgres_dumps` | `comment` | 00:10 |
+| `compactions` | `post-seen-queue` | 00:01 |
+| `compactions` | `post-event-queue` | 00:01 |
+| `dimensions__hourly` | User profiles | 00:10 |
+
+All timestamps refer to the processing date (`ds`).
+
+Additionally, Spark reads region mappings from S3 without an Airflow dependency.
+
+## 2. Downstream dependencies
+
+No direct downstream Airflow DAGs found.
+
+The Spark job publishes ranked posts to:
+
+- **S3:** `s3://gameram-data/feed/topContent/`
+- **Redis:** `V1_topcnt#{language}#{region}#{gameId}`
+
+The backend recommender consumes these Redis keys. Their configured TTL is 14 days.
+
+## 3. Partition alignment
+
+I traced [TopContent.scala](etl/src/main/scala/com/gameram/batch/feed/TopContent.scala#L84) and verified the date handling using the compiled Scala utilities.
+
+| Data | Actual Spark behavior |
+|---|---|
+| PostgreSQL dumps | Exact ending hour |
+| User profiles | Exact ending hour |
+| Kafka events | All daily directories from `ds - 270` through `ds` |
+| S3 output | Exact ending hour |
+
+There are two implications.
+
+**Kafka sensors:** We should switch to `get_daily_compaction_sensor` for both topics, checking all 24 hours of the processing date, including empty partitions.
+
+**PostgreSQL and profile sensors:** I suggest targeting the final hour of the processing date, `hour=23`, so that the snapshots align with the completed day's events.
+
+This would also change the S3 output partition from `hour=00` to `hour=23`. The repository documentation identifies this output as an intermediate checkpoint for Redis publication.
+
+One additional observation: the 270-day lookback currently includes **271 calendar dates**, because both boundaries are inclusive. I would preserve that behavior.
+
+## 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---|---|
+| Schedule | 00:15 | **05:20 UTC** |
+| DAG timeout | 60 min | 30 min |
+| External sensor timeout | 60 min | 10 min |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 20 min |
+| Max active runs | 1 | 1 |
+| Max active tasks | Inherited | 7 |
+| Catchup | False | False |
+| Total tasks | 15 | 13 |
+
+05:20 gives us 15 minutes before `entities` starts at 05:35. The observed maximum duration is 8m 42s.
+
+### Future optimization
+
+The Spark job reads 271 days of event history every day. Incremental aggregation could be worth investigating in our separate optimization task.
+
+---
+
+**Prep completed.** Schedule and execution parameters remain unchanged. Nine tests and 16 subtests passed.
+
+The main decision here is whether to move the snapshot and output partitions to `hour=23`.
+
+
+Q:
+
+› OK, I agree with your recommendations, but I think we should discuss data sensors situation. Meanwhile save that table with recommendations for future references.
+
+
+A:
+
+• I’ll save the table in the branch notes and mark the sensor choices as open for discussion. I’ll leave the DAG unchanged while we review them.
+
+• Saved the recommendations table as **OPT-34 — `top_content` recommendations for review**.
+
+Recorded as agreed in principle, with data sensor decisions pending discussion. No additional code changes made.
+
+Ready to discuss the sensors.
+
+
+Q:
+
+› As I understand it, the intent behind the data selection in this spark job was: get most fresh postgres dumps (user profiles is enriched postgres table dump, by the way), get all events in the last 270-days time window, and do some compute. Right?
+
+
+A:
+
+• Yes, that's my understanding of the intended behavior too.
+
+There are two distinct types of input data:
+
+| Data type | Sources | Intended selection |
+|---|---|---|
+| **Snapshots** | `account`, `post`, `post_likes`, `comment`, user profiles | Most recent available hourly partition |
+| **Event history** | `post-seen-queue`, `post-event-queue` | Events accumulated over the last 270 days |
+
+Plus the relatively static region mapping dataset.
+
+The distinction is important because snapshots represent **current state**, while events represent **historical activity**.
+
+However, the current Spark implementation uses a single `dateRange.end` for both purposes, coupling their selection. It also reads event history by entire calendar days, with inclusive boundaries.
+
+That means our proposed `hour=23` approach would provide consistent end-of-day data, but would sacrifice several hours of snapshot freshness.
+
+I suspect you're thinking about using the current hourly partition for snapshots, as we did with `games_series`, while handling historical events separately.
+
+
+Q:
+
+› Close, I'm thinking about how hard it would be to collect events in the time window not aligned with day boundaries? Like, instead of '00 ... 23' hours, collect '04 ... 03' hours?
+
+
+A:
+
+• I’ll check how Spark builds the event paths and filters rows, then compare what a 04:00–03:59 UTC window would require in Spark and Airflow.
+
+• Actually, **it is quite feasible**, and I think it's worth considering. It would require changes to both the Spark job and Airflow sensors.
+
+## 1. Desired behavior
+
+Suppose `top_content` starts on December 22 at 05:20 UTC.
+
+We could define the following data selection:
+
+| Data source | Target |
+|---|---|
+| PostgreSQL dumps | December 22, hour=04 |
+| User profiles | December 22, hour=04 |
+| Kafka events, first partition | March 27, hour=04 |
+| Kafka events, last partition | December 22, hour=03 |
+
+That gives us exactly **270 × 24 = 6,480 hourly partitions** per topic.
+
+The daily event window moves accordingly:
+
+```text
+Current:   00 01 02 03 ... 21 22 23
+Proposed:              04 ... 21 22 23 | 00 01 02 03
+```
+
+## 2. Spark implementation
+
+There are three possible approaches.
+
+### Option 1 — Use existing hourly partition readers
+
+Both Kafka data sources already support:
+
+```scala
+.read(dateRange)
+```
+
+instead of:
+
+```scala
+.readWithoutExistenceCheckByDay(dateRange)
+```
+
+I verified that the existing Scala path utilities generate exactly 6,480 hourly paths for the proposed interval.
+
+The downside is that this implementation performs an individual filesystem existence check for every partition.
+
+For two topics, that means **12,960 existence checks** before reading data.
+
+I'd avoid this approach without benchmarking.
+
+### Option 2 — Read daily partitions and filter boundary hours ⭐
+
+Continue reading entire daily directories, explicitly including both boundary dates, and filter by `dt` and `hour` in Spark.
+
+Both event models already contain these fields:
+
+```scala
+dt: Date,
+hour: Int
+```
+
+Conceptually:
+
+```scala
+.filter(
+  ($"dt" > startDate || $"hour" >= 4) &&
+  ($"dt" < endDate || $"hour" < 4)
+)
+```
+
+This would preserve the existing daily reading approach, with approximately the same number of input directories. Spark may also benefit from partition pruning.
+
+One important detail: I tested the existing `PathUtil` implementation. Passing the shifted interval directly to the daily reader omits the final calendar date because it calculates complete days between timestamps. We would need to normalize the directory-selection boundaries to midnight before filtering.
+
+### Option 3 — Combine daily and hourly partition paths
+
+Explicitly construct:
+
+- 20 hourly paths for the first day.
+- 269 complete daily paths.
+- 4 hourly paths for the last day.
+
+Total: **293 paths per topic**.
+
+This avoids reading unwanted boundary hours and avoids thousands of individual existence checks, but introduces additional path-building logic.
+
+## 3. Airflow implementation
+
+We already have almost everything necessary.
+
+Our `CompactionPartitionSensor` supports arbitrary lists of logical dates. We would only need to extend `get_daily_compaction_sensor` to support a configurable starting hour.
+
+For example:
+
+```python
+get_daily_compaction_sensor(
+    kafka_topic="post-seen-queue",
+    start_hour=4,
+    timeout=10 * 60,
+)
+```
+
+It would check the latest 24 required hourly partitions, including empty partitions, using our existing validation logic.
+
+No additional Airflow tasks required.
+
+## 4. Complexity assessment
+
+| Change | Complexity |
+|---|---|
+| Airflow shifted daily sensor | Low |
+| Spark date range construction | Low |
+| Spark boundary filtering | Low |
+| Snapshot and event window separation | Moderate |
+| Testing and data equivalence verification | Moderate |
+
+There is one additional consideration: `TopContent.scala` also filters posts using `dateRange.start` cast to a calendar date, losing the hour component. We should decide whether that filter needs hourly precision as well.
+
+## My recommendation
+
+**Option 2** looks like the best balance between simplicity and efficiency.
+
+However, this would introduce a Spark processing change into our scheduling task, which we previously agreed to avoid. We could either explicitly extend the scope for this particular case or document it as a separate optimization.
+
+No code changes made during this investigation.
+
+
+Q:
+
+› OK, understood. We will stick to our task scope, and just save this discussion under 'possible future optimizations' category.
+
+
+A:
+
+• I’ll save the shifted event window as a future optimization and link it to the `top_content` recommendations. The current scheduling scope will stay unchanged.
+
+• Saved as **OPT-35 — Possible future optimization for `top_content` event windows**.
+
+Recorded the motivation, all three implementation options, preferred approach, sensor changes and validation considerations.
+
+Current task scope remains unchanged. No code changes made.
+
+
+Q:
+
+› So, to get most of the data available after cutoff at 23 hour of the previous day, we need to: 1) move dag start to 0 or 1 hour. 2) wait for partitions of 23 hour. Right?
+
+
+A:
+
+• Yes, exactly. Assuming our objective is to publish recommendations as early as possible after the previous day is complete.
+
+For a run on December 22:
+
+| Data source | Target |
+|---|---|
+| PostgreSQL dumps | December 21, hour=23 |
+| User profiles | December 21, hour=23 |
+| Kafka compactions | December 21, hours 00–23 |
+| Spark `dateRange.end` | December 21, hour=23 |
+
+The expected upstream readiness, based on our revised schedules and observed maximum durations:
+
+| Upstream DAG | Start | Estimated completion |
+|---|---|---|
+| `compactions` | 00:01 | 00:13 |
+| `postgres_history` | 00:00 | 00:25 |
+| `postgres_dumps` | 00:10 | 00:39 |
+| `dimensions__hourly` | 00:10 | 00:39 |
+
+I would suggest **00:45 UTC** as a reasonable starting point.
+
+However, this conflicts with our general preference to avoid additional computations during peak user activity (22:00–05:00 UTC).
+
+So the decision is between:
+
+- **00:45** — prioritize recommendation freshness.
+- **05:20** — prioritize infrastructure load balancing.
+
+Both would process the same data partitions.
+
+
+Q:
+
+› I'm leaning towards 00:45. And we don't need to wait for compactions for all day, only 23 hour. Do you see why?
+
+
+A:
+
+• I’ll check whether a successful 23:00 compaction tells us anything about earlier hours, especially after a failed or empty partition.
+
+• I think I see your reasoning.
+
+`top_content` processes **270 days of historical data**. We already assume that the preceding 269 days have been successfully processed. There is little reason to treat the first 23 hours of yesterday differently.
+
+Moreover, according to our one-hour rule, by 00:45:
+
+- Hours `00–22` should have finished long ago.
+- Hour `23` is the only recently processed partition.
+- Waiting for it establishes the expected freshness boundary.
+
+There is one caveat: `compactions` doesn't enforce `depends_on_past=True`, so successful processing of hour 23 doesn't guarantee completeness of earlier hours. But that is arguably a data quality and upstream monitoring responsibility.
+
+**I agree with checking only hour 23** for both Kafka topics, provided we accept that distinction.
+
+Was that your reasoning, or did you have another consideration in mind?
+
+
+Q:
+
+› It was exactly my reasoning, with emphasis on 'one lost hour don't make much difference for this particular job'.
+
+
+A:
+
+• I’ll record that tolerance specifically for `top_content`, along with the decision to check only hour 23 for each topic.
+
+• Agreed. Recorded as **OPT-36**, explicitly documenting that this tolerance is specific to `top_content` because of its long historical aggregation window.
+
+We should also explain this decision in the DAG docstring so future maintainers understand why checking only hour 23 is intentional.
+
+Current proposal remains **00:45 UTC**, with all seven upstream sensors targeting the previous day's final hour.
+
+
+Q:
+
+› Yes. Show me final recommendations table, please
+
+
+A:
+
+• ### `top_content` — Final recommendations
+
+| Parameter | Current | Proposed |
+|---|---|---|
+| Schedule (UTC) | 00:15 | **00:45** |
+| DAG timeout | 60 min | 30 min |
+| External sensor timeout | 60 min | 10 min |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 20 min |
+| Max active runs | 1 | 1 |
+| Max active tasks | Inherited | 7 |
+| Catchup | False | False |
+| Total tasks | 15 | 13 |
+| Layer tag | — | `gold` |
+
+### Data partition selection
+
+| Data source | Current | Proposed |
+|---|---|---|
+| PostgreSQL dumps (4 tables) | `ds`, hour=00 | `ds`, hour=23 |
+| User profiles | `ds`, hour=00 | `ds`, hour=23 |
+| Kafka compactions (2 topics) | `ds`, hour=00 | `ds`, hour=23 |
+| Event lookback | 270 days | Unchanged |
+| S3 output partition | `ds`, hour=00 | `ds`, hour=23 |
+
+### Implementation details
+
+- Use `CompactionPartitionSensor` directly for both Kafka topics, supporting `_EMPTY` partitions.
+- Remove two redundant Kafka S3 marker sensors.
+- Derive execution deltas from schedule constants.
+- Use `last_daily_profile_run_date` for the profile sensor.
+- Document the intentional final-hour-only compaction checks.
+- Preserve the existing inclusive event lookback of 271 calendar dates.
+
+### Rollout considerations
+
+- Verify the new S3 output partition.
+- Monitor EMR resource consumption during peak activity.
+- Monitor completion before the next hourly workload.
+
+**Expected completion:** approximately 00:52 UTC, based on the observed mean duration.
+
+Prep is already applied. Remaining changes are pending approval.
+
+
+Q:
+
+› Great, lets implement this
+
+
+A:
+
+• I’ll implement the approved `top_content` changes and verify that all seven waits, Spark’s date range and the S3 output hour stay aligned across a year boundary.
+
+• The DAG now checks hour 23 for both event topics and keeps the four PostgreSQL S3 marker checks. I’ll verify the rendered dates against Spark’s path helpers and check that Airflow can serialize the new sensor graph.
+
+• Implemented `top_content`. Ready for review.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule (UTC) | 00:15 | **00:45** |
+| DAG timeout | 60 min | 30 min |
+| External sensor timeout | 60 min | 10 min |
+| S3 sensor timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 20 min |
+| Max active tasks | Inherited | 7 |
+| Total tasks | 15 | 13 |
+
+All seven upstream waits now target hour 23 of the previous UTC day. Both compaction sensors accept confirmed empty partitions. Earlier event hours remain unchecked, as agreed.
+
+Spark preserves the existing 271 calendar dates and uses `hour=23` for snapshots and the S3 checkpoint.
+
+**Validation passed** — 14 tests, 16 subtests, DAG serialization, Scala path verification, Black and compilation. No live EMR execution.
+
+Updated `datasets.md`, task notes and rollout considerations. Changes remain uncommitted.
+
+
+Q:
+
+› Why do you renamed '_compaction_branch_ids' to 'compaction_branch_ids'? I don't get it
+
+
+A:
+
+• Because `top_content.py` now imports it directly.
+
+In Python, a leading underscore indicates that a function is intended for internal use within its module. Previously, `_compaction_branch_ids()` was used exclusively inside `compactions.py`.
+
+However, I think there's a cleaner solution here. We could introduce `get_hourly_compaction_sensor()` alongside the existing `get_daily_compaction_sensor()` and keep `_compaction_branch_ids()` private.
+
+That would also eliminate the duplicated sensor configuration in `top_content.py` and encapsulate the compaction-specific logic.
+
+I'd recommend that approach.
+
+
+Q:
+
+› OK, I see. I agree with the new 'get_hourly_compaction_sensor()', lets implement it
+
+
+A:
+
+• I’ll add `get_hourly_compaction_sensor()`, make the branch helper private again, and verify that `top_content` still waits for the same two hour-23 partitions.
+
+• Implemented `get_hourly_compaction_sensor()`.
+
+- Restored `_compaction_branch_ids()` as a private helper.
+- Shared sensor configuration between hourly and daily helpers.
+- Simplified `top_content.py` to use the new helper with `FINAL_HOUR_DELTA`.
+- Preserved empty-partition handling and schedule compatibility.
+
+**Validation passed** — 14 tests, 16 subtests, DAG serialization, Black and compilation. Both sensors still target 23:01 UTC.
+
+Ready for review.
+
+
+Q:
+
+› Great, good job, thanks!
+
+
+A:
+
+• You're welcome! Ready for the next DAG whenever you are.
+
+
+Q:
+
+› OK lets continue with daily gold dags. Which is next?
+
+
+A:
+
+• I’ll check the task notes and recent commits for the next daily Gold DAG.
+
+• `top_content` is committed. We have **two daily Gold DAGs remaining**.
+
+| # | DAG | Schedule (UTC) | Frequency |
+|---|---|---|---|
+| 1 | `gyml_basic_index` | 07:11 | Daily |
+| 2 | `feed_als_ml_train` | 07:20 | Daily |
+
+Let's take **`gyml_basic_index`** next.
+
+After these two, we'll have seven hourly Gold DAGs remaining.
+
+
+Q:
+
+› DAG gyml_basic_index, deployed version stats:
+'''
+Total Tasks	16
+Total Task Groups	7
+ExternalTaskSensors	7
+S3KeySensors	6
+@task	1
+EmrAddStepsOperator	1
+EmrStepSensor	1
+'''; '''
+Max Run Duration	00:22:24
+Mean Run Duration	00:16:37
+Min Run Duration	00:12:03
+''';
+spark job starts not earlier than 7:20
+
+
+A:
+
+• I’ll trace the seven upstream waits, check which partitions Spark reads, and look for downstream consumers before recommending a start time. I’ll use the work-notes skill to record the deployed stats and findings.
+
+• ## `gyml_basic_index` — preliminary review
+
+There is an interesting problem here. **The sensors and Spark job target different dates.** We should resolve this before changing the schedule.
+
+### 1. Dependencies
+
+| Direction | DAG | Data |
+|---|---|---|
+| Upstream | `postgres_dumps` | `account`, `account_languages`, `account_games`, `account_platforms`, `post`, `post_likes` |
+| Upstream | `dimensions__hourly` | User profiles |
+| Downstream | None found in Airflow | — |
+
+The Spark job writes an S3 checkpoint and updates the Redis index `MLDE-431` for the backend recommendation service.
+
+Classification as **Gold** is correct.
+
+### 2. Data partition mismatch
+
+Consider a scheduled run on December 22 at 07:11 UTC.
+
+| Parameter | Actual value |
+|---|---|
+| Data interval start | Dec 21, 07:11 |
+| Data interval end | Dec 22, 07:11 |
+| PostgreSQL sensors | Dec 22, 06:00 partition |
+| User profile sensor | Dec 22, 06:00 partition |
+| Spark `dateRange` argument | **Dec 21, 07:00** |
+| PostgreSQL data consumed | Dec 21, latest available hour, normally 23 |
+| User profiles consumed | Dec 21, 07:00 |
+| S3 checkpoint | Dec 21, 07:00 |
+
+The reason is this definition in [gyml_basic_index.py](airflow/dags/batch/gyml/gyml_basic_index.py#L37):
+
+```python
+current_run_dth = '{{ data_interval_start.strftime("%Y-%m-%d %H") }}'
+```
+
+And in [GymlUpdateUserBasicIndexJob.scala](etl/src/main/scala/com/gameram/batch/gyml/user/index/basic/GymlUpdateUserBasicIndexJob.scala#L105):
+
+```scala
+AccountDump(spark).readLastAvailable(dateRange),
+UserProfileReader(spark, chConfig).read(
+  dateRange.end.toLocalDate,
+  dateRange.end.getHour
+),
+```
+
+The PostgreSQL reader selects the highest available hour directory within the supplied date. The profile reader uses the supplied date and hour explicitly.
+
+Additionally, `dateRange.end` determines the account activity cutoff and age calculation.
+
+**We are waiting for fresh data and then processing older data.**
+
+### 3. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 12m 03s |
+| Mean | 16m 37s |
+| Maximum | 22m 24s |
+| Earliest observed Spark start | 07:20 |
+| Minimum pre-Spark delay | 9m |
+
+The current `max_active_tasks=2` also restricts seven independent upstream waits.
+
+### 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | 07:11 | **07:35** |
+| DAG timeout | 60 min | 30 min |
+| External sensor timeout | 60 min | 10 min |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 20 min |
+| EMR sensor retries | 2 | 2 |
+| Max active runs | 1 | 1 |
+| Max active tasks | 2 | **7** |
+| Catchup | False | False |
+| Prep | Partial | Complete |
+| Layer tag | Missing | `gold` |
+
+07:35 keeps us within the low-activity period, gives upstream producers additional time to finish and separates the start from `feed_als_ml_train` at 07:20.
+
+### 5. Data selection options
+
+| | Option 1 | Option 2 |
+|---|---|---|
+| Target | Current day's previous hour | Previous day's final hour |
+| Example | Dec 22, 06:00 | Dec 21, 23:00 |
+| Freshness | Higher | Lower |
+| Sensor changes | Minimal | Required |
+| Exact dump hour guaranteed | No, if execution is delayed | Yes, assuming successful markers |
+
+I prefer **Option 1**. This index serves recommendations, so fresher user data seems beneficial. It also matches the apparent intention behind the existing sensors.
+
+However, this changes actual data processing and checkpoint timestamps, so I'd like us to agree on that first.
+
+I've recorded the findings and recommendations in our task notes. No code changes yet.
+
+
+Q:
+
+› I see, interesting. We should fix data selection bug for sure, option 1 is the only option I'm afraid. And I agree with recommendations. Don't forget about prep phase.
+
+
+A:
+
+• I’ll apply prep and the approved schedule changes, then verify that the seven waits and Spark argument all target 06:00 UTC for a 07:35 run. I’ll also check how the dump reader behaves if the run starts late.
+
+• The local Airflow check passed across New Year’s Day. All seven sensors targeted the 06:10 producer runs, all six S3 markers pointed to `hour=06`, and Spark received `2027-01-01 06`. I’ll add a regression test for that alignment. The existing Spark reader can still select newer dumps if the job starts late.
+
+• Implemented `gyml_basic_index`, including prep and the data selection fix.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule UTC | 07:11 | **07:35** |
+| DAG timeout | 60 min | 30 min |
+| External sensor timeout | 60 min | 10 min |
+| EMR sensor timeout | 60 min | 20 min |
+| Max active tasks | 2 | 7 |
+| Layer tag | Missing | `gold` |
+
+Spark now receives **06:00 of the current day**, matching all seven upstream waits. The existing Spark behavior of selecting newer available dumps during delayed runs is preserved and documented.
+
+**Validation passed** — nine tests, DAG serialization, year-boundary partition checks, Black and compilation.
+
+I also recorded a rollout consideration to prevent duplicate Redis updates during the schedule transition.
+
+Ready for review.
+
+
+Q:
+
+› Great! While I'm busy with review, check if back recommender actually using this index, OK?
+
+
+A:
+
+• I’ll trace the Redis index name and key prefix through the backend recommender, then check whether the active configuration routes requests to it.
+
+• I found a Redis search path for unregistered users, gated by `Experiment.Gyml.UnregRecs`. A backend comment suggests the experiment was switched off. I’ll check where the live setting comes from so we can distinguish the migration defaults from current production use.
+
+• Interesting finding! **The backend supports this index, but there is evidence that its usage may have been disabled.**
+
+I checked both `develop` and `origin/env/prod` in `/workspace/back`.
+
+### 1. Confirmed consumer
+
+The index serves recommendations for **unregistered users** in two scenarios:
+
+- `EXPLORE_FRIENDSHIP`
+- `EXPLORE_FOR_YOU`
+
+The execution chain is:
+
+| Source | Responsibility |
+|---|---|
+| `GymlRecommendationsServiceImpl.java:212` | Checks whether the experiment is enabled |
+| `GymlRealTimeMatchingService.java:222` | Retrieves the configured Redis index name on cache miss |
+| `GymlUnregSearchService.java:55` | Executes `ftSearch(index, query)` |
+
+### 2. Evidence of possible deactivation
+
+The database migration `V20260105.418__unreg_recs_exp.sql` initializes the experiment with:
+
+```json
+{
+    "name": "Experiment.Gyml.UnregRecs",
+    "startPartition": -2,
+    "endPartition": -1,
+    "modulo": 2,
+    "variant": 1,
+    "userIds": [],
+    "uids": [],
+    "regions": []
+}
+```
+
+This looks like a disabled experiment configuration.
+
+Even more interesting is this comment in `GymlRealTimeMatchingService.java:213`, introduced on September 24, 2026:
+
+```java
+// TODO need to rewrite if we are going to enable this exp again. Need to keep seen udidAcc in redis and filter them out from cache
+```
+
+### 3. Production verification
+
+Could you run this query against production PostgreSQL?
+
+```sql
+SELECT
+    name,
+    string_value,
+    long_value
+FROM public.game_ram_setting
+WHERE name IN (
+    'Gyml.Unreg.Index',
+    'Experiment.Gyml.UnregRecs',
+    'ConfigLib.Enabled'
+);
+```
+
+The third setting is important because the backend supports switching between legacy experiment settings and the newer configuration service.
+
+### Preliminary conclusion
+
+`gyml_basic_index` is a **candidate for retirement investigation**. We may be running a daily Spark job and maintaining a Redis index for an inactive experiment.
+
+I've recorded the evidence in our task notes. No code changes.
+
+
+Q:
+
+› I see. I suspected that. Query results: '''  SELECT
+      name,
+      string_value,
+      int_value
+  FROM public.game_ram_setting
+  WHERE name IN (
+      'Gyml.Unreg.Index',
+      'Experiment.Gyml.UnregRecs',
+      'ConfigLib.Enabled'
+  );
+  /*
+name                     |string_value                                                                                                                                                                                               |int_value|
+-------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+---------+
+ConfigLib.Enabled        |                                                                                                                                                                                                           |        1|
+Experiment.Gyml.UnregRecs|{"name": "Experiment.Gyml.UnregRecs", "startPartition": -2, "endPartition": -1, "modulo": 2, "variant": 1, "userIds": [], "uids": [], "regions": ["Latam","EurTurkIsrl","SouthEastAsia","ChineseSpeaking"]}|         |
+Gyml.Unreg.Index         |MLDE-431                                                                                                                                                                                                   |         |
+*/
+'''
+
+
+A:
+
+• `ConfigLib.Enabled = 1` points to the newer experiment service. I’ll check how it evaluates this flag and where to find the active rollout. Thanks for correcting the SQL column to `int_value`.
+
+• Interesting! We have confirmed two things:
+
+- `Gyml.Unreg.Index = MLDE-431` — the recommender is configured to use our index.
+- `ConfigLib.Enabled = 1` — experiment evaluation is delegated to the newer configuration service.
+
+Therefore, the legacy `Experiment.Gyml.UnregRecs` setting doesn't establish whether the experiment is currently active.
+
+I checked the configuration service implementation. We need one more PostgreSQL query.
+
+### Query 2 — Effective experiment configuration
+
+```sql
+SELECT
+    e.key,
+    e.enabled,
+    e.default_value,
+    e.updated_at,
+    t.key AS tag,
+    r.priority,
+    r.value,
+    r.partition_check_required,
+    r.start_partition,
+    r.end_partition,
+    r.modulo,
+    r.variant,
+    c.name AS condition_name,
+    c.definition AS condition_definition
+FROM config_service.experiment e
+LEFT JOIN config_service.experiment_tag et
+    ON et.experiment_id = e.id
+LEFT JOIN config_service.tag t
+    ON t.id = et.tag_id
+LEFT JOIN config_service.experiment_rule r
+    ON r.experiment_id = e.id
+LEFT JOIN config_service.condition c
+    ON c.id = r.condition_id
+WHERE e.key = 'Experiment.Gyml.UnregRecs'
+ORDER BY t.key, r.priority;
+```
+
+The evaluation logic is particularly interesting:
+
+| Configuration | Effective behavior |
+|---|---|
+| `enabled = false` | Returns `default_value` |
+| `enabled = true` | Evaluates rules in priority order |
+| `partition_check_required = false` | Matching condition is sufficient |
+| `partition_check_required = true` | Both condition and partition eligibility are required |
+| No matching rules | Returns `default_value` |
+
+This should establish whether production users are eligible for this recommendation algorithm. Actual index traffic would still require runtime evidence.
+
+
+Q:
+
+› query result: '''  SELECT
+      e.key,
+      e.enabled,
+      e.default_value,
+      e.updated_at,
+      t.key AS tag,
+      r.priority,
+      r.value,
+      r.partition_check_required,
+      r.start_partition,
+      r.end_partition,
+      r.modulo,
+      r.variant,
+      c.name AS condition_name,
+      c.definition AS condition_definition
+  FROM config_service.experiment e
+  LEFT JOIN config_service.experiment_tag et
+      ON et.experiment_id = e.id
+  LEFT JOIN config_service.tag t
+      ON t.id = et.tag_id
+  LEFT JOIN config_service.experiment_rule r
+      ON r.experiment_id = e.id
+  LEFT JOIN config_service.condition c
+      ON c.id = r.condition_id
+  WHERE e.key = 'Experiment.Gyml.UnregRecs'
+  ORDER BY t.key, r.priority;
+  /*
+key                      |enabled|default_value|updated_at             |tag |priority|value|partition_check_required|start_partition|end_partition|modulo|variant|condition_name|condition_definition                                                                       |
+-------------------------+-------+-------------+-----------------------+----+--------+-----+------------------------+---------------+-------------+------+-------+--------------+-------------------------------------------------------------------------------------------+
+Experiment.Gyml.UnregRecs|true   |false        |2026-03-18 20:22:59.122|BACK|       3|true |true                    |             -2|           -1|     2|      1|region Stage2 |{"op": "IN", "field": "REGION", "value": "ChineseSpeaking,EurTurkIsrl,Latam,SouthEastAsia"}|
+*/
+'''. It seems that exp is disabled
+
+
+A:
+
+• I’ll verify the UDID partition range in the backend code. That’s the last piece needed to tell whether any user can match `-2..-1`.
+
+• Yes, confirmed. **The experiment is effectively disabled for 100% of users.**
+
+I verified the partitioning implementation in the backend.
+
+| Parameter | Value |
+|---|---|
+| Experiment enabled | `true` |
+| Default value | `false` |
+| Partition check required | `true` |
+| Eligible partitions | `-2..-1` |
+| Actual possible partitions | `0..359` |
+| Eligible users | **0%** |
+
+Even users matching the four configured regions cannot satisfy the partition condition. The experiment always returns `false`.
+
+Consequently, under the current configuration, the backend recommender never reaches the Redis search using `MLDE-431`.
+
+### Recommendation
+
+Mark `gyml_basic_index` as a **strong candidate for pausing**. Before doing so, confirm with the responsible team that there are no other consumers or plans to reactivate the experiment.
+
+I've recorded the findings and supporting evidence in our task notes. No code changes.
+
+
+Q:
+
+› Thanks, great investigation! Recommendation recorded also?
+
+
+A:
+
+• I’ll check the task notes and make sure the recommendation is explicit alongside the evidence.
+
+• Yes, explicitly recorded as **OPT-38 — Consider pausing `gyml_basic_index`**, including supporting evidence, prerequisites for pausing, and reactivation considerations.
+
+
+Q:
+
+› Perfect! OK, gyml_basic_index refactoring approved and commited.
+
+
+A:
+
+• I’ll verify the commit and update the task notes before we move to the last daily Gold DAG.
+
+• Verified commit `72c35e13`. Working tree is clean, task notes updated.
+
+**Gold progress: 9/17 completed.**
+
+Next is `feed_als_ml_train`, scheduled at **07:20 UTC** — our last daily Gold DAG.
+
+
+Q:
+
+› OK. But tomorrow. Export today’s session, please
+
+
+A:
+
+• I’ll use the export-session-dialog skill to save today’s conversation and verify that the export includes our last update.
