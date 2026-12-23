@@ -6413,3 +6413,1983 @@ Q:
 A:
 
 • I’ll use the export-session-dialog skill to save today’s conversation and verify that the export includes our last update.
+
+# 2026-12-23 airflow schedule
+
+Q:
+
+› Hi, where were we?
+
+
+A:
+
+• I’ll check the branch and task notes to confirm where we left off.
+
+• Hi! We're continuing **MLDE-183 — Airflow schedule balancing**.
+
+### Progress
+
+| Layer | Completed | Total |
+|---|---:|---:|
+| Infrastructure | 6 | 6 |
+| Bronze | 5 | 5 |
+| Silver | 7 | 7 |
+| Gold | 9 | 17 |
+| **Total** | **27** | **35** |
+
+Yesterday we finished `games_metrics`, `games_series`, `games_w2v_graph`, `top_content` and `gyml_basic_index`.
+
+We also established that the GYML basic index experiment is effectively disabled and recorded a recommendation to investigate pausing its DAG.
+
+All changes are committed, and the working tree is clean.
+
+### Next DAG
+
+**`feed_als_ml_train`** — our last daily Gold DAG.
+
+- Schedule: **07:20 UTC**
+- Upstream: `feed_als_features`
+
+After that, seven hourly Gold DAGs remain.
+
+Ready for the deployed version stats!
+
+
+Q:
+
+› DAG feed_als_ml_train, deployed version stats:
+'''
+Total Tasks	21
+Total Task Groups	7
+ExternalTaskSensors	3
+S3KeySensors	3
+EC2StartInstanceOperator	1
+EC2InstanceStateSensor	1
+SSHOperators	4
+EC2StopInstanceOperator	1
+HttpOperator	1
+HttpSensor	1
+EmptyOperators	2
+EmrAddStepsOperators	2
+WatchEmrStepSensors	2
+'''; '''
+Max Run Duration	00:49:34
+Mean Run Duration	00:38:43
+Min Run Duration	00:26:24
+''';
+wait_counts ends not earlier than 7:30 most of the time
+
+
+A:
+
+• I’ll trace what `wait_counts` checks, how training selects its inputs, and what depends on the trained model. I’ll use the work-notes skill to record the deployed stats and preliminary recommendations.
+
+• ## `feed_als_ml_train` — preliminary review
+
+This is an interesting DAG because it combines data preparation, model training, infrastructure management and **automated production deployment**.
+
+### 1. Dependencies
+
+| Direction | DAG | Dependency |
+|---|---|---|
+| Upstream | `feed_als_features` | `AccountPostEventCountsJob` |
+| Upstream | `feed_als_features` | `AccountAuthorEventCountsJob` |
+| Upstream | `feed_als_features` | `AccountGameEventCountsJob` |
+| Downstream | None in Airflow | — |
+
+Each upstream dependency has an additional S3 `_SUCCESS` marker check.
+
+Classification as **Gold** is correct.
+
+### 2. Execution pipeline
+
+| Stage | Tasks | Infrastructure |
+|---|---:|---|
+| Wait for event counts | 7 | Airflow, S3 |
+| Prepare training features | 4 | EMR |
+| Start training instance | 2 | EC2 |
+| Train three ALS models | 3 | EC2 |
+| Train CatBoost model | 1 | EC2 |
+| Stop training instance | 1 | EC2 |
+| Deploy recommender service | 2 | GitLab CI |
+| Final synchronization | 1 | Airflow |
+
+### 3. Data selection
+
+Good news here. The data selection logic is already correct for scheduled runs.
+
+For example, the December 23 run:
+
+| Parameter | Value |
+|---|---|
+| Scheduled start | Dec 23, 07:20 |
+| Data interval start | Dec 22, 07:20 |
+| Upstream logical date | Dec 23, 06:20 |
+| S3 event counts partition | Dec 23, 06:00 |
+| Spark processing epoch | Dec 23, 06:00 |
+| Training epoch | Dec 23, 06:00 |
+| Deployment model epoch | Dec 23, 06:00 |
+
+Changing the start minutes within the same hour preserves the processing epoch.
+
+### 4. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 26m 24s |
+| Mean | 38m 43s |
+| Maximum | 49m 34s |
+| Typical initial waiting | ≥10 min |
+
+The upstream `feed_als_features` DAG itself starts at `:20`. Both DAGs currently start simultaneously, so waiting is inevitable.
+
+### 5. Concurrency
+
+There is an important detail in the DAG definition:
+
+```python
+max_active_tasks=1,  # train one model at a time
+```
+
+The three ALS training tasks are independent in the dependency graph. Increasing DAG concurrency would allow them to execute simultaneously on the same EC2 instance.
+
+I recommend preserving this limitation until we have evidence that the instance can accommodate concurrent training.
+
+### 6. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | 07:20 | **07:40** |
+| DAG timeout | 180 min | **90 min** |
+| External sensor timeout | 60 min | **20 min** |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 60 min |
+| EC2 start sensor timeout | 5 min | 5 min |
+| GitLab sensor timeout | 60 min | 60 min |
+| Max active tasks | 1 | 1 |
+| Max active runs | 1 | 1 |
+| Catchup | False | False |
+| Prep | Partial | Complete |
+| Layer tag | Missing | `gold` |
+
+07:40 gives the upstream DAG 20 minutes to prepare the counts and preserves the existing model epoch.
+
+### 7. Additional considerations
+
+**Import problem.** We have our familiar issue again:
+
+```python
+from batch.feed import (
+    ...
+    als_features,
+    ...
+)
+```
+
+`als_features.py` constructs a DAG at module level. We should apply our established separation convention, exposing schedule constants through a side-effect-free module.
+
+**EC2 shutdown.** The shutdown task uses `TriggerRule.ALL_DONE`, which handles ordinary upstream failures. A DAG-level timeout can still prevent cleanup. This is one reason to retain a generous timeout.
+
+**Production deployment.** A duplicate run during schedule migration could retrain models and trigger another production deployment. We should explicitly document the rollout procedure.
+
+I've recorded the statistics and preliminary recommendations. No code changes yet.
+
+
+Q:
+
+› what about prep phase?
+
+
+A:
+
+• I missed the prep step in the last pass. I’ll apply it now, keeping the schedule, timeouts, concurrency and training behavior unchanged.
+
+• Prep completed for `feed_als_ml_train`.
+
+- Added the `gold` tag.
+- Updated the descriptive docstring and exposed it through `doc_md`.
+- Corrected the misleading description of parallel ALS training.
+- Preserved existing schedule constants.
+
+**Validation passed** — all 21 tasks, dependencies, schedule and execution parameters remain unchanged. Local serialization required a temporary Paramiko 3.5.0 override.
+
+Ready for review.
+
+
+Q:
+
+› While I'm adjusting dag's parameters, you can fix our import problem
+
+
+A:
+
+• I’ll separate the `feed_als_features` schedule from DAG construction and update only the import and its reference in `als_train.py`, leaving your parameter edits intact.
+
+• The training DAG already imports `als_features` by module name. I can keep that import working by moving DAG construction to `als_features_dag.py` and leaving the schedule constant in `als_features.py`. That keeps `als_train.py` entirely untouched.
+
+• Airflow now registers each DAG only from its own file. I also verified that all three training sensors still point to existing feature tasks. The regression test isolates the local SSH dependency issue, and a separate check passed with the real SSH provider and Paramiko 3.5.0.
+
+• Fixed using our established naming convention.
+
+- `als_features.py` — shared schedule constant.
+- `als_features_dag.py` — DAG construction and registration.
+
+Both modules explain the separation and import side effects.
+
+**`als_train.py` remains untouched**, so your parameter adjustments are unaffected.
+
+Validation passed — seven tests, 16 subtests, DAG serialization and dependency checks. Ready for review.
+
+
+Q:
+
+› OK, good. I'm curious, what code exactly become a problem during import? In other words, what are the minimum code do we need to move to the '*_dag.py' file?
+
+
+A:
+
+• I’ll check how our Airflow version handles `@dag` and the final `get_dag()` call, then test whether moving just that call is enough.
+
+• The culprit is exactly **one line**, at the very end of the original `als_features.py`:
+
+```python
+get_dag()
+```
+
+The decorator itself is harmless:
+
+```python
+@dag(
+    dag_id="feed_als_features",
+    ...
+)
+def get_dag():
+    ...
+```
+
+It creates a factory function. Calling that function constructs the DAG and automatically registers it in the current Airflow parsing context.
+
+### Minimum required separation
+
+We could leave everything in `als_features.py` except the final `get_dag()` call.
+
+Then `als_features_dag.py` would contain just:
+
+```python
+"""Register the hourly feed_als_features DAG with Airflow."""
+
+from batch.feed.als_features import get_dag
+
+get_dag()
+```
+
+I tested this approach locally with Airflow's `DagBag`.
+
+| File parsed | Original implementation | Minimal separation |
+|---|---|---|
+| `als_train.py` | Both DAGs | `feed_als_ml_train` |
+| `als_features.py` | `feed_als_features` | None |
+| `als_features_dag.py` | — | `feed_als_features` |
+
+One interesting detail: the docstring matters. Airflow's default discovery heuristic requires both `airflow` and `dag` strings in the file. I verified that removing the docstring causes this minimal entry point to be skipped.
+
+### Which approach is better?
+
+| Criterion | Current implementation | Minimal separation |
+|---|---|---|
+| Prevents unintended DAG registration | Yes | Yes |
+| Avoids importing producer-specific dependencies | Yes, for the schedule module | No |
+| Minimizes code movement | No | Yes |
+| Keeps DAG implementation in its original file | No | Yes |
+
+Both approaches are valid. I slightly prefer our current implementation because it keeps shared schedule definitions lightweight and independent of the DAG implementation.
+
+But your intuition is correct — moving the entire DAG implementation is technically unnecessary.
+
+No code changes made.
+
+
+Q:
+
+› Good to know, thanks. Can you expand on that: 'Airflow's default discovery heuristic requires both airflow and dag strings in the file'?
+
+
+A:
+
+• I’ll check the exact discovery logic in Airflow 2.10.3 and compare it with the versioned documentation, including how it treats comments, capitalization and filenames.
+
+• Yes! This is an interesting Airflow implementation detail with practical implications for our DAG organization.
+
+## 1. How Airflow discovers DAGs
+
+Airflow doesn't blindly execute every Python file in the `dags/` directory. By default, it applies a preliminary filter to avoid importing potentially irrelevant modules.
+
+The discovery process looks roughly like this:
+
+```text
+Scan dags/ directory
+        │
+        ▼
+Apply .airflowignore rules
+        │
+        ▼
+Find Python files
+        │
+        ▼
+Does file content contain both
+"airflow" and "dag"?
+        │
+    ┌───┴───┐
+    No      Yes
+    │        │
+    ▼        ▼
+   Skip    Execute module
+             │
+             ▼
+          Collect DAGs
+```
+
+This behavior is controlled by the following configuration, enabled by default:
+
+```ini
+[core]
+dag_discovery_safe_mode = True
+```
+
+[Official Airflow 2.10.3 documentation — Loading DAGs](https://airflow.apache.org/docs/apache-airflow/2.10.3/core-concepts/dags.html#loading-dags)
+
+## 2. Actual implementation
+
+I checked the source code of our installed Airflow 2.10.3. The relevant function is `might_contain_dag_via_default_heuristic()` in `airflow/utils/file.py`.
+
+For ordinary Python files, the essential logic is:
+
+```python
+with open(file_path, "rb") as dag_file:
+    content = dag_file.read()
+
+content = content.lower()
+return all(s in content for s in (b"dag", b"airflow"))
+```
+
+[Airflow 2.10.3 source code](https://github.com/apache/airflow/blob/2.10.3/airflow/utils/file.py#L348-L365)
+
+That's literally it!
+
+- Case-insensitive.
+- Searches the entire file content.
+- Comments count.
+- Docstrings count.
+- Variable names count.
+- Substrings count.
+- Filename does **not** count.
+- Imported modules' contents do **not** count.
+
+There is no Python syntax analysis at this stage.
+
+## 3. Examples
+
+### Example A — Discovered
+
+```python
+from airflow.decorators import dag
+
+@dag(...)
+def my_pipeline():
+    ...
+
+my_pipeline()
+```
+
+Both strings are present.
+
+### Example B — Silently skipped
+
+```python
+from batch.feed.als_features import get_dag
+
+get_dag()
+```
+
+Contains `dag`, but lacks `airflow`. Even naming this file `airflow_dag.py` won't help.
+
+### Example C — Discovered
+
+```python
+"""Airflow entry point for feed_als_features."""
+
+from batch.feed.als_features import get_dag
+
+get_dag()
+```
+
+The docstring supplies the missing `airflow` substring.
+
+### Example D — Discovered unnecessarily
+
+```python
+# Shared configuration for Airflow DAGs.
+
+DAG_START_MINUTES = 20
+```
+
+Despite containing no DAG definitions, this module passes the heuristic and Airflow executes it during discovery.
+
+## 4. Implications for our refactoring
+
+I ran the actual Airflow heuristic against our three current files.
+
+| File | Passes heuristic | Registers DAG |
+|---|---|---|
+| `als_features.py` | No | No |
+| `als_features_dag.py` | Yes | `feed_als_features` |
+| `als_train.py` | Yes | `feed_als_ml_train` |
+
+This is exactly the behavior we want.
+
+An important distinction is that skipping `als_features.py` during DAG discovery has **no effect on ordinary Python imports**. Other modules can still import its constants normally.
+
+## 5. An interesting consequence for our docstrings
+
+Consider our shared schedule module:
+
+```python
+"""Shared schedule for feed_als_features and its downstream sensors.
+
+Keep DAG construction in als_features_dag.py so importing this module
+from als_train.py does not also register the feature DAG there.
+"""
+
+DAG_START_MINUTES = 20
+```
+
+It currently passes under the radar because it lacks the word `airflow`.
+
+If we slightly improve its wording:
+
+```python
+"""Shared Airflow DAG schedule for feed_als_features."""
+```
+
+Suddenly, Airflow starts parsing it independently.
+
+There is no correctness issue here, provided the module is free of side effects, but it does introduce unnecessary parsing work.
+
+## 6. Can we control this behavior?
+
+Airflow offers three mechanisms:
+
+| Mechanism | Purpose |
+|---|---|
+| `dag_discovery_safe_mode` | Enable or disable the preliminary filter |
+| `.airflowignore` | Explicitly exclude files and directories from discovery |
+| `might_contain_dag_callable` | Replace the default discovery heuristic with a custom function |
+
+The third option has been available since Airflow 2.6.0.
+
+**My recommendation for our project** is to retain the default heuristic, continue separating DAG entry points from shared definitions, and consider `.airflowignore` for shared modules and packages during our future optimization task.
+
+Relying on the absence of particular words in docstrings would be too fragile a convention.
+
+
+Q:
+
+› What a facinating discovery! OK, will keep this in mind, thanks.
+
+
+A:
+
+• You're welcome! Definitely worth remembering when organizing shared modules and DAG entry points.
+
+Ready to review your `feed_als_ml_train` adjustments whenever you are.
+
+
+Q:
+
+› By the way, I think this Airflow nuance worth mentioning in the project instructions file. Like hints about what to avoid during development and why
+
+
+A:
+
+• I’ll add a short note to `airflow/AGENTS.md` covering discovery, import side effects and how to verify that each DAG registers from the intended file.
+
+• Added **[DAG discovery and imports](airflow/AGENTS.md#L23)** to the project instructions.
+
+It covers:
+- Airflow’s discovery heuristic and silent skipping of entry points.
+- Import-time side effects and unintended DAG registration.
+- Our `*_dag.py` separation convention.
+- Validation using `DagBag` with safe mode enabled.
+
+Included the official documentation link. No DAG code changes.
+
+
+Q:
+
+› Great, commited. I prepared '''# feed_als_ml_train recommendations
+
+   Parameter                   Current    Proposed
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━  ━━━━━━━━━━
+   Schedule UTC                  07:20       07:30
+  ──────────────────────────  ─────────  ──────────
+   DAG timeout                 180 min      60 min
+  ──────────────────────────  ─────────  ──────────
+   External sensor timeout      60 min      20 min
+  ──────────────────────────  ─────────  ──────────
+   S3 marker timeout             5 min       5 min
+  ──────────────────────────  ─────────  ──────────
+   EMR sensor timeout           60 min      30 min
+  ──────────────────────────  ─────────  ──────────
+   EC2 start sensor timeout      5 min       5 min
+  ──────────────────────────  ─────────  ──────────
+   GitLab sensor timeout        60 min      30 min
+  ──────────────────────────  ─────────  ──────────
+   Max active tasks                  1           3
+  ──────────────────────────  ─────────  ──────────
+   Max active runs                   1           1
+''', how it looks?
+
+
+A:
+
+• I’ll check your proposed limits against the task graph, especially whether three active tasks would let multiple training jobs run on the same EC2 instance.
+
+• I like your proposal, with one important adjustment regarding concurrency.
+
+### Parameter review
+
+| Parameter | Current | Proposed | Assessment |
+|---|---:|---:|---|
+| Schedule UTC | 07:20 | 07:30 | ✅ Agree |
+| DAG timeout | 180 min | 60 min | ✅ Reasonable |
+| External sensor timeout | 60 min | 20 min | ✅ Agree |
+| S3 marker timeout | 5 min | 5 min | ✅ Agree |
+| EMR sensor timeout | 60 min | 30 min | ✅ Agree |
+| EC2 start sensor timeout | 5 min | 5 min | ✅ Agree |
+| GitLab sensor timeout | 60 min | 30 min | ✅ Agree |
+| Max active tasks | 1 | 3 | ⚠️ See below |
+| Max active runs | 1 | 1 | ✅ Agree |
+
+### 1. Schedule and timeout
+
+07:30 makes sense given your observations about `wait_counts`.
+
+The proposed 60-minute DAG timeout leaves **10m 26s** above the historical maximum, with potential additional savings from reduced upstream waiting.
+
+We should monitor EC2 shutdown during rollout, particularly if the DAG times out during training.
+
+### 2. Concurrency
+
+Increasing `max_active_tasks` to 3 would affect several stages:
+
+| Stage | Current concurrency | Proposed | Assessment |
+|---|---:|---:|---|
+| Waiting for counts | 1 | 3 | Beneficial |
+| EMR feature preparation | 1 | 2 | Potentially beneficial |
+| ALS model training | 1 | 3 | Risky |
+| CatBoost training | 1 | 1 | Unchanged |
+| Deployment and EC2 shutdown | 1 | 2 | Beneficial |
+
+The ALS training library already uses internal multithreading. Running three training containers simultaneously on the same EC2 instance could introduce CPU and memory contention.
+
+**My recommendation is to accept your `max_active_tasks=3` and explicitly serialize the training tasks.**
+
+Currently:
+
+```python
+[als_author_task, als_game_task, als_post_task],
+catboost_post_task,
+```
+
+Proposed:
+
+```python
+als_author_task,
+als_game_task,
+als_post_task,
+catboost_post_task,
+```
+
+This preserves sequential training while allowing parallel execution elsewhere, without introducing another Airflow pool.
+
+### 3. Implementation considerations
+
+Both EMR and GitLab sensor constructors are shared with other DAGs. We should introduce optional timeout parameters with their existing defaults, overriding them only in `feed_als_ml_train`.
+
+That keeps our changes within the agreed scope.
+
+With these adjustments, I'm comfortable with your proposal.
+
+
+Q:
+
+› Good catch, I agree with your adjustments
+
+
+A:
+
+• I’ll apply your settings, serialize the three ALS jobs, and verify that the shared sensor defaults stay unchanged for other DAGs.
+
+• The updated DAG parses with 21 tasks. The tests confirm that training runs sequentially and the hourly feature DAG keeps its one-hour EMR timeout. I’ll finish by checking the GitLab default and the rendered training and deployment dates.
+
+• Implemented all agreed changes for `feed_als_ml_train`.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule UTC | 07:20 | **07:30** |
+| DAG timeout | 180 min | 60 min |
+| External sensor timeout | 60 min | 20 min |
+| EMR sensor timeout | 60 min | 30 min |
+| GitLab sensor timeout | 60 min | 30 min |
+| Max active tasks | 1 | 3 |
+
+Training is explicitly sequential:
+
+`ALS author → ALS game → ALS post → CatBoost`
+
+Other stages can execute concurrently. Shared sensor defaults remain unchanged for other DAGs.
+
+**Validation passed** — 14 tests, 16 subtests, DAG serialization, processing epoch alignment, Black and compilation. Rollout considerations are recorded.
+
+Ready for review.
+
+
+Q:
+
+› Great! Approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the task notes to mark the daily Gold review complete.
+
+• Verified commit `99dd75e2`. Working tree is clean, task notes updated.
+
+**All daily DAGs are complete!**
+
+### Remaining hourly Gold DAGs
+
+| # | DAG | Schedule (UTC) | Frequency |
+|---|---|---|---|
+| 1 | `cold_games_recommendation` | :15 | Hourly |
+| 2 | `games_recommendation` | :15 | Hourly |
+| 3 | `gyml_gnn_user_index_update_v2` | :19 | Hourly |
+| 4 | `content_makers` | :20 | Hourly |
+| 5 | `feed_als_features` | :20 | Hourly |
+| 6 | `default_recommendations` | :25 | Hourly |
+| 7 | `games_opensearch` | :50 | Hourly |
+
+**Overall progress: 28/35 DAGs (80%).**
+
+I'd suggest starting with `feed_als_features` while its downstream training pipeline is still fresh in our minds.
+
+
+Q:
+
+› DAG feed_als_features, deployed version stats:
+'''
+Total Tasks	25
+Total Task Groups	11
+ExternalTaskSensors	7
+S3KeySensors	6
+EmptyOperators	2
+EmrAddStepsOperators	5
+WatchEmrStepSensors	5
+'''; '''
+Max Run Duration	00:29:38
+Mean Run Duration	00:19:54
+Min Run Duration	00:10:39
+''';
+wait_done ends not earlier that *:26 min, frequently around *:29 min.
+
+
+A:
+
+• I’ll trace the seven waits and five Spark jobs, then check how much room the hourly deadline and the 07:30 training run leave for scheduling.
+
+• I found that `wait_done` holds all three count jobs until the account dumps and profiles are ready, even though only the later account feature update reads those inputs. I’ll keep that dependency change for discussion and apply prep only, preserving the current schedule and task graph.
+
+• ## `feed_als_features` — preliminary review
+
+This DAG has an interesting opportunity to reduce waiting time through more precise dependencies.
+
+### 1. Upstream and downstream dependencies
+
+| Direction | DAG | Data |
+|---|---|---|
+| Upstream | `compactions` | `post-seen-queue`, `post-event-queue`, `subscription-event` |
+| Upstream | `postgres_dumps` | `post`, `account`, `account_games` |
+| Upstream | `dimensions__hourly` | User profiles |
+| Downstream | `feed_als_ml_train` | Three event count datasets |
+
+The DAG also publishes account and post features to Redis for the feed recommender.
+
+Classification as **Gold** is correct.
+
+### 2. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 10m 39s |
+| Mean | 19m 54s |
+| Maximum | 29m 38s |
+| Typical initial waiting | 6–9 min |
+
+This suggests approximately 11–14 minutes of execution after the initial synchronization point on a typical run.
+
+### 3. Interesting finding — unnecessary waiting
+
+I checked the Spark implementations of all five jobs.
+
+| Spark job | Actual input dependencies |
+|---|---|
+| `AccountAuthorEventCountsJob` | Post events, post seen events, subscriptions |
+| `AccountGameEventCountsJob` | Post events, post seen events, post dump |
+| `AccountPostEventCountsJob` | Post events, post seen events |
+| `AccountAlsFeaturesUpdateJob` | Author and game counts, account and account_games dumps, profiles, region mapping |
+| `PostAlsFeaturesUpdateJob` | Post counts |
+
+Currently, **all three count jobs wait for all seven upstream dependencies**.
+
+However, none of them needs account dumps, account_games dumps or user profiles. These are required only by `AccountAlsFeaturesUpdateJob`.
+
+We could move those three dependencies closer to their actual consumer and potentially start count calculations earlier. This would also benefit `feed_als_ml_train`.
+
+### 4. Another important detail — incremental processing
+
+All three count jobs reuse the previous hour's results.
+
+If the previous partition fails their time-range validation, they fall back to processing **30 days of event history**.
+
+This makes preserving `max_active_runs=1` particularly important. We should also consider the fallback scenario when setting timeouts.
+
+### 5. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | :20 | **:25** |
+| DAG timeout | 60 min | **35 min** |
+| External sensor timeout | 60 min | **10 min** |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | **20 min** |
+| EMR sensor retries | 2 | 2 |
+| Max active tasks | 3 | **7** |
+| Max active runs | 1 | 1 |
+| Catchup | False | False |
+| Prep | Partial | Complete |
+
+The proposed :25 start leaves 35 minutes until the hourly deadline. If we reorganize the dependencies, retaining :20 might actually be preferable.
+
+### 6. Compaction sensors
+
+This DAG is another candidate for our new `get_hourly_compaction_sensor()`.
+
+Replacing the three existing Kafka sensor groups would:
+
+- Support confirmed empty partitions.
+- Remove three redundant S3 marker sensors.
+- Reduce the task count from 25 to 22.
+
+### 7. Prep completed
+
+- Added the `gold` tag.
+- Updated the descriptive docstring and exposed it through `doc_md`.
+- Preserved the existing shared schedule constant.
+
+Three tests, DAG serialization, Black and compilation passed. No scheduling or behavioral changes yet.
+
+I'd suggest discussing the dependency reorganization first, since it could influence our final scheduling decision.
+
+
+Q:
+
+› Perfect! I weighted all your recommendations and I agree with all of them. There is nothing to discuss, lets reorganize dependencies and adjust parameters; with optimizing compaction sensors, sure.
+
+
+A:
+
+• I’ll wire each Spark job to its actual inputs, switch the three compaction waits to hourly sensors, and apply the agreed limits. I’ll use `:25` from the recommendations table and verify that the daily training DAG still targets the right count partitions.
+
+• I found a dependency the daily training DAG inherited from `wait_done`. Its account feature job also reads account dumps and profiles. Once counts can finish earlier, they won’t guarantee those inputs are ready. I’ll preserve that guarantee with one explicit wait on the training account branch, so the count jobs and post branch can still start early.
+
+• The graph and timing checks passed. The hourly DAG now has 22 tasks, and the 07:30 training run targets the 06:25 feature run for all four waits. I’ll document what `wait_done` now means and the rollout risk if a count job has to rebuild 30 days of history.
+
+• Implemented the `feed_als_features` refactoring.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule UTC | :20 | **:25** |
+| DAG timeout | 60 min | 35 min |
+| External sensor timeout | 60 min | 10 min |
+| EMR sensor timeout | 60 min | 20 min |
+| Max active tasks | 3 | 7 |
+| Total tasks | 25 | 22 |
+
+**Dependencies reorganized:**
+- Each count job waits exclusively for its required inputs.
+- All three compaction waits now support confirmed empty partitions.
+- `wait_done` synchronizes account dumps and user profiles.
+
+**Additional downstream fix:** Added one sensor to `feed_als_ml_train` to preserve its account feature input guarantees after removing the shared synchronization barrier.
+
+**Validation passed** — 17 tests, 16 subtests, DAG serialization, partition alignment, Black and compilation. Rollout considerations recorded.
+
+Ready for review.
+
+
+Q:
+
+› Great! After reorganizing input waiting, do we still need 7 active tasks?
+
+
+A:
+
+• Good question. After the reorganization, I think **5 active tasks would be sufficient**.
+
+We originally proposed 7 to allow all seven independent upstream sensors to execute concurrently.
+
+The new dependency graph changes the situation.
+
+| Execution stage | Potential concurrency |
+|---|---:|
+| Initial upstream sensors | 7 |
+| PostgreSQL S3 marker sensors | 3 |
+| Event count Spark jobs | 3 |
+| Feature update Spark jobs | 2 |
+
+These stages can now overlap. However:
+
+- External sensors use `reschedule` mode, releasing worker slots between checks.
+- S3 markers should already exist when their sensors start.
+- At most three independent Spark job branches can progress simultaneously.
+- Our MWAA environment has only 30 worker slots at maximum capacity.
+
+I'd suggest **`max_active_tasks=5`** as a compromise between allowing the three Spark branches to progress and accommodating remaining sensors without unnecessarily competing with other DAGs.
+
+Even the original 3 might work reasonably well, but I'd prefer some headroom.
+
+
+Q:
+
+› 5 tasks sounds good, lets do it
+
+
+A:
+
+• I’ll lower `feed_als_features` to five active tasks and verify the parsed DAG and its dependencies.
+
+• Changed `feed_als_features` to `max_active_tasks=5`.
+
+All five regression tests passed, including DAG serialization and dependency checks. Task notes updated.
+
+Ready for review.
+
+
+Q:
+
+› Great, approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the task notes with the remaining hourly Gold DAGs.
+
+• Verified commit `2aecc818`. Working tree is clean, task notes updated.
+
+**Overall progress: 29/35 DAGs (83%).**
+
+Six hourly Gold DAGs remain. I suggest continuing with **`content_makers`**, currently scheduled at `:20`, followed by its downstream DAG `default_recommendations`.
+
+
+Q:
+
+› DAG content_makers, deployed version stats:
+'''
+Total Tasks	15
+Total Task Groups	6
+ExternalTaskSensors	6
+S3KeySensors	5
+EmptyOperators	2
+EmrAddStepsOperator	1
+WatchEmrStepSensor	1
+'''; '''
+Max Run Duration	00:20:26
+Mean Run Duration	00:12:16
+Min Run Duration	00:07:00
+''';
+data_ready finishes at *:24 .. 30 min, frequent on 26 min.
+
+
+A:
+
+• I’ll check what `data_ready` waits for, trace the Spark inputs and downstream timing, and apply prep without changing the schedule or task graph.
+
+• I found why the deployed DAG has 15 tasks and this branch has 13. Both `origin/main` and `origin/develop` include fix `e0f16d49`, which adds the `account_marks` wait. Spark reads that exact hourly partition. I’ve kept prep separate and recorded the missing fix for the scheduling change.
+
+• ## `content_makers` — preliminary review
+
+An interesting finding here: our feature branch is missing a fix already present in both `main` and `develop`.
+
+### 1. Upstream and downstream dependencies
+
+| Direction | DAG | Data |
+|---|---|---|
+| Upstream | `postgres_dumps` | `post`, `account`, `account_marks` |
+| Upstream | `compactions` | `post-seen-queue`, `post-event-queue` |
+| Upstream | `dimensions__hourly` | User profiles |
+| Downstream | `default_recommendations` | Hourly content maker statistics |
+
+Classification as **Gold** is correct.
+
+### 2. Missing dependency
+
+The deployed DAG has 15 tasks, whereas our branch has 13.
+
+The explanation is commit `e0f16d49` — `FIX: fixed content_makers wait list`.
+
+**Our branch:**
+
+```python
+wait_postgres_dumps = ["post", "account"]
+```
+
+**Production:**
+
+```python
+wait_postgres_dumps = ["post", "account", "account_marks"]
+```
+
+I verified the dependency in [ContentMakers.scala](etl/src/main/scala/com/gameram/batch/feed/ContentMakers.scala#L80):
+
+```scala
+accountMark = AccountMarksDump(spark).readLastByHour(dateRange)
+```
+
+The job uses this dataset to determine whether an account is official.
+
+We should incorporate this fix when adjusting the sensors.
+
+### 3. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 7m 00s |
+| Mean | 12m 16s |
+| Maximum | 20m 26s |
+| Typical initial waiting | 6 min |
+
+This suggests approximately six minutes of actual processing on a typical run.
+
+Unlike `feed_als_features`, this DAG has a single Spark job consuming all its inputs. The existing synchronization point makes sense.
+
+### 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | :20 | **:25** |
+| DAG timeout | 90 min | **30 min** |
+| External sensor timeout | 60 min | **10 min** |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | **15 min** |
+| Max active tasks | Inherited | **5** |
+| Max active runs | 2 | **1** |
+| Catchup | False | False |
+| Total tasks | 15 | **13** |
+| Prep | Partial | Complete |
+
+### 5. Compaction sensors
+
+I recommend switching both topics to `get_hourly_compaction_sensor()`, as we did for `feed_als_features` and `top_content`.
+
+That gives us confirmed empty-partition handling and eliminates two S3 marker sensors.
+
+### 6. Downstream scheduling
+
+`default_recommendations` currently starts at `:25` and uses a hardcoded offset:
+
+```python
+execution_delta=timedelta(minutes=5)
+```
+
+We should apply our schedule-module separation convention and calculate this delta using both DAGs' schedule constants.
+
+Tentatively, I'd schedule the pair as follows:
+
+| DAG | Current | Proposed |
+|---|---:|---:|
+| `content_makers` | :20 | :25 |
+| `default_recommendations` | :25 | :35 |
+
+We can finalize the second schedule after reviewing its statistics.
+
+### 7. Prep completed
+
+- Added the `gold` tag.
+- Added a descriptive docstring exposed through `doc_md`.
+- Replaced the hardcoded PostgreSQL sensor offset with `DAG_START_MINUTES`.
+
+Validation passed, including nine tests, 16 subtests and DAG serialization.
+
+Only prep changes have been applied. All recommendations and the missing production fix are recorded.
+
+
+Q:
+
+› Agree on all points. But don't change default_recommendations start time yet
+
+
+A:
+
+• I’ll apply the approved `content_makers` changes and keep `default_recommendations` at `:25`. I’ll verify that its sensor targets the same logical hour now that both DAGs start at the same minute.
+
+• The tests confirm that `default_recommendations` still starts at `:25` and waits for the matching `content_makers` run and S3 marker. I’ll now check both DAGs with Airflow’s default discovery settings and verify the Spark date range across a year boundary.
+
+• Implemented all approved `content_makers` changes.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule UTC | :20 | **:25** |
+| DAG timeout | 90 min | 30 min |
+| External sensor timeout | 60 min | 10 min |
+| EMR sensor timeout | 60 min | 15 min |
+| Max active tasks | Inherited | 5 |
+| Max active runs | 2 | 1 |
+| Total tasks | 15 | 13 |
+
+Additionally:
+- Restored the missing `account_marks` dependency.
+- Switched both compaction waits to `get_hourly_compaction_sensor()`.
+- Applied the schedule-module separation convention.
+- Replaced the downstream hardcoded execution delta.
+
+**`default_recommendations` remains scheduled at `:25`**, as requested.
+
+Validation passed — 18 tests, 16 subtests, DAG serialization, partition alignment, Black and compilation. Rollout considerations recorded.
+
+Ready for review.
+
+
+Q:
+
+› Approved and commited, thanks
+
+
+A:
+
+• I’ll verify the commit and update the task notes before we move to `default_recommendations`.
+
+• Verified commit `ffadb845`. Working tree is clean, task notes updated.
+
+**Overall progress: 30/35 DAGs (86%).**
+
+Next is `default_recommendations`, currently scheduled at **:25 UTC**, with `content_makers` as its sole upstream DAG.
+
+
+Q:
+
+› DAG default_recommendations deployed version stats:
+'''
+Total Tasks	5
+Total Task Groups	2
+ExternalTaskSensor	1
+S3KeySensor	1
+EmrAddStepsOperator	1
+WatchEmrStepSensor	1
+EmptyOperator	1
+'''; '''
+Max Run Duration	00:26:54
+Mean Run Duration	00:19:27
+Min Run Duration	00:07:46
+''';
+data processing spark jobs starts not earlier than *:30 min, frequently *:40 min.
+
+
+A:
+
+• I’ll check the Spark inputs and outputs, compare the observed start times with the new `content_makers` schedule, and apply prep without changing runtime settings.
+
+• ## `default_recommendations` — preliminary review
+
+This is a straightforward DAG with a completely sequential execution pipeline.
+
+### 1. Dependencies
+
+| Direction | DAG | Data |
+|---|---|---|
+| Upstream | `content_makers` | Hourly creator statistics |
+| Downstream | None in Airflow | — |
+
+The Spark job `DefaultContentMakerTops` reads the corresponding hourly partition, computes creator rankings by language, region and game, and publishes them to S3 and Redis.
+
+The backend recommender contains matching Redis key consumers.
+
+Classification as **Gold** is correct.
+
+### 2. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 7m 46s |
+| Mean | 19m 27s |
+| Maximum | 26m 54s |
+| Frequent Spark start | :40 |
+| Frequent initial waiting | 15 min |
+
+A significant portion of the observed duration appears to be upstream waiting.
+
+### 3. Scheduling
+
+With our newly adjusted `content_makers` schedule, I still prefer **:35**.
+
+| Event | Expected UTC time |
+|---|---|
+| `content_makers` starts | :25 |
+| `default_recommendations` starts | :35 |
+| Spark processing starts | :35–:45, estimated |
+| Hourly deadline | :00 |
+
+Starting at :35 gives the upstream DAG ten minutes to progress while preserving 25 minutes for downstream completion.
+
+### 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | :25 | **:35** |
+| DAG timeout | 90 min | **25 min** |
+| External sensor timeout | 60 min | **15 min** |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | **15 min** |
+| Max active tasks | Inherited | **1** |
+| Max active runs | 2 | **1** |
+| Catchup | False | False |
+| Total tasks | 5 | 5 |
+
+The individual sensor timeouts share the overall DAG time budget.
+
+Since all five tasks form a single sequential chain, there is no benefit from additional task concurrency.
+
+### 5. Prep completed
+
+- Added the `gold` tag.
+- Added a descriptive docstring exposed through `doc_md`.
+- Schedule constants and dynamic upstream offset were already implemented during the previous refactoring.
+
+Validation passed, including DAG serialization, dependency alignment, Black and compilation.
+
+Only prep changes applied. Ready for your decision on the parameters.
+
+
+Q:
+
+› Agree. But lets stretch a little dag timeout to 40 min, and emr sensor timeout to 30 min
+
+
+A:
+
+• I’ll apply the approved settings with a 40-minute DAG timeout and a 30-minute EMR wait. At `:35`, that allows a run to continue until `:15` of the next hour, so I’ll record the extra time as an exception to the hourly target.
+
+• Implemented the agreed `default_recommendations` changes.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule UTC | :25 | **:35** |
+| DAG timeout | 90 min | **40 min** |
+| External sensor timeout | 60 min | 15 min |
+| EMR sensor timeout | 60 min | **30 min** |
+| Max active tasks | Inherited | 1 |
+| Max active runs | 2 | 1 |
+
+The upstream execution delta is now automatically calculated as 10 minutes.
+
+Validation passed — dependency alignment, DAG serialization, partition checks, Black and compilation. The extended timeout allowance is recorded in rollout considerations.
+
+Ready for review.
+
+
+Q:
+
+› Great, approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the task notes with the remaining Gold DAGs.
+
+• Verified commit `b4587322`. Working tree is clean, task notes updated.
+
+**Overall progress: 31/35 DAGs (89%).**
+
+Four hourly Gold DAGs remain:
+
+| # | DAG | Schedule (UTC) |
+|---|---|---|
+| 1 | `cold_games_recommendation` | :15 |
+| 2 | `games_recommendation` | :15 |
+| 3 | `gyml_gnn_user_index_update_v2` | :19 |
+| 4 | `games_opensearch` | :50 |
+
+Let's take **`cold_games_recommendation`** next.
+
+
+Q:
+
+› DAG cold_games_recommendation, deployed version stats:
+'''
+Total Tasks	6
+Total Task Groups	2
+ExternalTaskSensors	2
+S3KeySensors	2
+EmrAddStepsOperator	1
+EmrStepSensor	1
+'''; '''
+Max Run Duration	00:35:19
+Mean Run Duration	00:26:00
+Min Run Duration	00:16:13
+'''
+wait for input data finishes not earlier than *:30 min. Sometimes after *:40 min
+
+
+A:
+
+• I’ll trace both input waits and the Spark job, check downstream dependencies, and apply prep while preserving the deployed timing and task graph.
+
+• ## `cold_games_recommendation` — preliminary review
+
+Interesting finding here: **one of the two sensor groups appears redundant.**
+
+### 1. Upstream and downstream dependencies
+
+| Direction | DAG | Data |
+|---|---|---|
+| Upstream | `game_recommendations_datasets` | `coldDataset` |
+| Upstream | `compactions` | `modify-post` |
+| Downstream | None in Airflow | — |
+
+The Spark job [ColdStartGamesTop.scala](etl/src/main/scala/com/gameram/batch/games/ColdStartGamesTop.scala) combines both inputs to calculate game rankings by language and region, publishing results to S3 and Redis.
+
+Classification as **Gold** is correct.
+
+### 2. Redundant dependency
+
+The current dependency graph looks like this:
+
+```text
+compactions (modify-post)
+    │
+    ├──► game_recommendations_datasets
+    │                │
+    │                ▼
+    └──► cold_games_recommendation
+```
+
+`game_recommendations_datasets` already waits for `modify-post` before preparing `coldDataset`.
+
+I verified that both DAGs check exactly the same:
+
+- Compaction task ID.
+- Compaction logical date.
+- S3 `_SUCCESS` marker.
+
+Therefore, successful completion of the dataset producer already establishes readiness of the required compaction partition.
+
+**I recommend removing the direct compaction sensor group**, reducing the DAG from six tasks to four.
+
+This relies on the upstream DAG retaining its `modify-post` dependency. We should document that explicitly in the docstring.
+
+### 3. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 16m 13s |
+| Mean | 26m 00s |
+| Maximum | 35m 19s |
+| Initial waiting | 15–25+ min |
+
+A substantial portion of the execution time is spent waiting.
+
+Recall our upstream statistics:
+
+| `game_recommendations_datasets` | Value |
+|---|---:|
+| New schedule | :10 |
+| Historical mean duration | 16m 53s |
+| Historical maximum duration | 28m 21s |
+| Estimated mean completion | :27 |
+| Estimated maximum completion | :38 |
+
+These are estimates based on historical durations before rollout.
+
+### 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | :15 | **:35** |
+| DAG timeout | 90 min | **25 min** |
+| External sensor timeout | 60 min | **15 min** |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | **15 min** |
+| Max active tasks | Inherited | **1** |
+| Max active runs | 2 | **1** |
+| Catchup | False | False |
+| Total tasks | 6 | **4** |
+
+The 15-minute EMR timeout is preliminary because we lack separate Spark duration statistics.
+
+### 5. Empty partitions
+
+One additional consideration: `game_recommendations_datasets` still uses the older compaction sensor groups.
+
+We should consider migrating those four groups to `get_hourly_compaction_sensor()` as a follow-up. This would centralize empty-partition handling at the producer.
+
+### 6. Prep completed
+
+- Added the `gold` tag.
+- Added a descriptive docstring exposed through `doc_md`.
+- Preserved existing schedule constants.
+
+Validation passed — six tests, 16 subtests, DAG serialization, dependency alignment, Black and compilation.
+
+Only prep changes applied. All recommendations recorded.
+
+
+Q:
+
+› I agree. But we are not touching game_recommendations_datasets just yet. And lets increase timeouts a bit: dag to 40 min, emr sensor to 30 min. OK?
+
+
+A:
+
+• I’ll update only `cold_games_recommendation`, keep `game_recommendations_datasets` unchanged, and verify that the remaining wait still covers the same `modify-post` partition.
+
+• Implemented the agreed `cold_games_recommendation` changes.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Schedule UTC | :15 | **:35** |
+| DAG timeout | 90 min | **40 min** |
+| External sensor timeout | 60 min | 15 min |
+| EMR sensor timeout | 60 min | **30 min** |
+| Max active tasks | Inherited | 1 |
+| Max active runs | 2 | 1 |
+| Total tasks | 6 | 4 |
+
+Removed the redundant `modify-post` sensor group and documented the upstream dependency guarantee.
+
+**`game_recommendations_datasets` remains untouched.**
+
+Validation passed — nine tests, 16 subtests, DAG serialization, dependency alignment, Black and compilation. Rollout considerations recorded.
+
+Ready for review.
+
+
+Q:
+
+› approved and commited, game_recommendations_datasets next?
+
+
+A:
+
+• I’ll verify the commit and check what’s left for `game_recommendations_datasets` before we move on.
+
+• Yes, let's revisit `game_recommendations_datasets` before proceeding with the remaining Gold DAGs.
+
+We've already completed its scheduling refactoring. The remaining improvement is replacing four compaction sensor groups with `get_hourly_compaction_sensor()`.
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| ExternalTaskSensors | 4 | 4 |
+| S3KeySensors | 4 | 0 |
+| Total tasks | 10 | 6 |
+| Empty partition support | No | Yes |
+
+We should first verify that the Spark job handles empty partitions correctly for all four topics.
+
+**Overall progress: 32/35 DAGs (91%).** This is a follow-up to an already reviewed Silver DAG.
+
+
+Q:
+
+› OK, and one other thing: we moved it to *:10 min, right? Should we reconsider cold_games_recommendaton start time? Probably *:25 will be better?
+
+
+A:
+
+• I’ll check the committed schedules and compare `:25` with `:35` against the producer’s observed runtimes and the 15-minute sensor timeout.
+
+• Yes, `game_recommendations_datasets` is now scheduled at **:10**.
+
+Let's reconsider using the historical statistics.
+
+### Upstream completion estimates
+
+| Metric | Duration | Estimated completion |
+|---|---:|---:|
+| Minimum | 11m 37s | :21:37 |
+| Mean | 16m 53s | :26:53 |
+| Maximum | 28m 21s | :38:21 |
+| DAG timeout | 35 min | :45:00 |
+
+### Comparing start times
+
+| Parameter | :25 | :35 |
+|---|---:|---:|
+| Expected waiting at historical mean | ~2 min | 0 min |
+| Waiting at historical maximum | ~13 min | ~3 min |
+| Time until hourly deadline | 35 min | 25 min |
+| Current sensor timeout deadline | :40 | :50 |
+| DAG timeout deadline | :05 | :15 |
+
+I think **:25 is preferable**, especially considering our hourly completion requirement. It allows Spark to start earlier whenever upstream data is ready.
+
+However, I'd increase the external sensor timeout to accommodate slower upstream runs.
+
+### Revised recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule | :35 | **:25** |
+| External sensor timeout | 15 min | **25 min** |
+| DAG timeout | 40 min | 40 min |
+| EMR sensor timeout | 30 min | 30 min |
+
+This preserves the existing upstream waiting deadline of :50 while giving us an opportunity to complete processing earlier.
+
+One consideration is that `content_makers` and `feed_als_features` also start at :25. However, the cold recommendation DAG initially executes only one sensor, so the additional Airflow load should be modest.
+
+No changes made yet.
+
+
+Q:
+
+› Perfect, lets do this
+
+
+A:
+
+• I’ll move `cold_games_recommendation` to `:25`, extend its upstream wait to 25 minutes, and verify that it still targets the `:10` producer run and matching S3 partition.
+
+• Updated `cold_games_recommendation`:
+
+- Schedule: **:35 → :25**
+- External sensor timeout: **15 → 25 minutes**
+
+DAG and EMR timeouts remain unchanged. `game_recommendations_datasets` is untouched.
+
+Validation passed, including upstream alignment and S3 partition checks. Task notes updated.
+
+Ready for review.
+
+
+Q:
+
+› Great! Lets fix compaction sensor for game_recommendations_datasets
+
+
+A:
+
+• I’ll check how Spark reads all four topics, then switch the producer to hourly compaction sensors and update the regression test that protects the cold-start dependency.
+
+• I found one edge case. Spark reads daily directories, and an empty first hour can leave a Parquet directory missing because compactions writes `_EMPTY` only to the raw input path. I’ll implement the sensor fix and record that separate Spark risk. I’ll leave the schedule, timeouts and Spark code unchanged.
+
+• Implemented the compaction sensor migration for `game_recommendations_datasets`.
+
+| Parameter | Before | After |
+|---|---:|---:|
+| Compaction sensors | 4 | 4 |
+| S3 marker sensors | 4 | 0 |
+| Total tasks | 10 | **6** |
+| Confirmed empty partition support | No | **Yes** |
+
+Schedule, concurrency and timeouts remain unchanged.
+
+**One caveat:** an empty first hour of the UTC day could leave a missing daily Parquet directory. I've recorded this Spark-side issue for future investigation under OPT-44.
+
+Validation passed — 16 tests, 16 subtests, DAG serialization and both downstream dependency checks.
+
+Ready for review.
+
+
+Q:
+
+› I need more information on an 'empty first hour' issue
+
+
+A:
+
+• I’ll trace exactly where `_EMPTY` is written and which paths Spark opens, then check whether I can reproduce the first-hour failure locally.
+
+• I investigated this further and **successfully reproduced the problem locally** using Spark 3.5.5 and our actual `PathUtil` implementation.
+
+## 1. How the problem arises
+
+When `compactions` detects an empty Kafka partition, it executes this branch in [compaction_dag.py](airflow/dags/batch/imports/compaction_dag.py#L102):
+
+```python
+create_empty_partition = S3CreateObjectOperator(
+    task_id=false_task_id,
+    s3_key=f"{source_config.input}dt={date_path}/_EMPTY",
+    data=bytes(),
+    replace=True,
+    retry_exponential_backoff=True,
+)
+```
+
+Notice `source_config.input`. The marker is created in the **raw Kafka bucket**.
+
+For example, if `modify-post` has no events during the first hour of December 23:
+
+```text
+s3://gameram-kafka/topics/modify-post/
+├── dt=2026-12-22/
+│   └── hour=23/
+│       └── events.json.gz
+└── dt=2026-12-23/
+    └── hour=00/
+        └── _EMPTY
+```
+
+The corresponding Parquet storage looks like this:
+
+```text
+s3://gameram-data/parquet/modify-post/
+└── dt=2026-12-22/
+    └── hour=23/
+        ├── part-00000.parquet
+        └── _SUCCESS
+```
+
+**There is no `dt=2026-12-23` prefix in Parquet storage yet**, because Spark compaction was skipped.
+
+## 2. Why Spark fails
+
+In [GamesRecommendationDatasets.scala](etl/src/main/scala/com/gameram/batch/games/GamesRecommendationDatasets.scala#L28):
+
+```scala
+val modified = readParquetByDateRange(
+  spark,
+  settings.modifyPostPath,
+  dateRange
+)
+```
+
+The underlying [PathUtil.scala](etl/src/main/scala/com/gameram/util/PathUtil.scala#L142) function has these defaults:
+
+```scala
+byEnd: Boolean = false,
+byHour: Boolean = false,
+isFilterByExist: Boolean = false
+```
+
+Consequently, Spark receives a list of daily paths covering the entire 90-day lookback, including the current date.
+
+If even one explicitly supplied path is missing, Spark fails.
+
+My local test produced:
+
+```text
+[PATH_NOT_FOUND] Path does not exist:
+file:/tmp/.../parquet/modify-post/dt=2026-12-23
+```
+
+## 3. Why the first hour is special
+
+| Scenario | Daily Parquet prefix exists? | Result |
+|---|---|---|
+| 00:00 contains events | Yes | Success |
+| 00:00 empty | No | **Failure** |
+| 00:00 and 01:00 empty | No | **Failure** |
+| 00:00 contains events, 01:00 empty | Yes | Success |
+| Entire day empty | No | **Failure throughout the lookback** |
+
+Technically, the problem persists until the first non-empty partition of the day appears.
+
+Under our scheduling convention, the run processing `hour=00` starts at **01:10 UTC**.
+
+## 4. Which topics are affected?
+
+| Topic | Spark input | Lookback | Affected |
+|---|---|---:|---|
+| `status-event` | Raw Kafka JSON | 30 days | No, raw marker exists |
+| `modify-post` | Compacted Parquet | 90 days | Yes |
+| `post-seen-queue` | Compacted Parquet | 90 days | Yes |
+| `user-event` | Compacted Parquet | 90 days | Yes |
+
+For these relatively active topics, the probability of an empty hour may be low. We haven't measured it.
+
+## 5. Possible solutions
+
+### Option 1 — Create `_EMPTY` in both storage locations
+
+When compaction detects an empty partition, create:
+
+```text
+s3://gameram-kafka/topics/modify-post/dt=.../hour=00/_EMPTY
+s3://gameram-data/parquet/modify-post/dt=.../hour=00/_EMPTY
+```
+
+I tested this locally too.
+
+| Test | Result |
+|---|---|
+| Missing daily Parquet directory | Failed |
+| Daily directory containing only `_EMPTY`, with historical data available | Passed |
+| Missing intermediate hour within a populated day | Passed |
+
+Spark ignores the `_EMPTY` file when reading Parquet data, while the directory remains discoverable.
+
+This would benefit other Spark jobs using the same daily reading pattern.
+
+### Option 2 — Filter nonexistent paths in Spark
+
+We already have support for this:
+
+```scala
+readParquetByDateRange(
+  spark,
+  settings.modifyPostPath,
+  dateRange,
+  isFilterByExist = true
+)
+```
+
+The downside is that it can silently ignore genuinely missing data caused by upstream failures. It also introduces additional filesystem existence checks.
+
+### Option 3 — Write an empty Parquet dataset with a valid schema
+
+This provides stronger guarantees for consumers that explicitly read individual hourly partitions, but requires schema management and additional processing.
+
+## 6. My recommendation
+
+**Option 1** looks particularly attractive.
+
+It establishes a consistent storage convention:
+
+| Partition state | Raw storage | Parquet storage |
+|---|---|---|
+| Successfully processed | JSON files | Parquet files + `_SUCCESS` |
+| Confirmed empty | `_EMPTY` | `_EMPTY` |
+| Missing or failed | Missing or incomplete | Missing or incomplete |
+
+It also preserves the distinction between legitimately empty and missing partitions.
+
+The limitation is that `_EMPTY` alone cannot provide schema inference when the entire requested dataset is empty. My tests covered daily reads with populated historical partitions, using a local filesystem. S3 and EMR behavior still needs validation.
+
+I've recorded the investigation and reproduction results in our task notes. No additional code changes made.
+
+
+Q:
+
+› I see. OK, considering all cons and pros, I think option 1 is the best in our case. Could we implement it right now?
+
+
+A:
+
+• I’ll add the Parquet-side `_EMPTY` marker and make sure downstream sensors only report an empty partition after both writes succeed. I’ll also check how retries and existing consumers behave.
+
+• I’ll keep both writes in the existing `create_empty_partition_s3` task. That preserves the task ID and count, lets retries safely repeat a partial write, and keeps downstream sensors waiting until both markers exist.
+
+• Implemented Option 1 in `compactions`.
+
+For every confirmed empty partition, the existing `create_empty_partition_s3` task now writes both markers:
+
+```text
+s3://gameram-kafka/topics/{topic}/dt={date}/hour={hour}/_EMPTY
+s3://gameram-data/parquet/{topic}/dt={date}/hour={hour}/_EMPTY
+```
+
+- Both writes must succeed before downstream sensors proceed.
+- Retries safely repeat partial writes.
+- All existing task IDs, schedules and retry settings are preserved.
+- Task count remains **185 across 37 topics**.
+
+**Validation passed** — 17 tests, 16 subtests, DAG serialization, simulated partial-write failure and retry, Black and compilation.
+
+Existing historical partitions remain unchanged. Live S3 and EMR verification is pending rollout.
+
+Ready for review.
+
+
+Q:
+
+› Cool! Approved and commited
+
+
+A:
+
+• I’ll verify the commit and update the task notes for both the dataset sensors and the dual `_EMPTY` markers.
+
+• Verified commit `c8f18843`. Working tree is clean, task notes updated.
+
+**Overall progress: 32/35 DAGs (91%).**
+
+Three hourly Gold DAGs remain:
+
+| # | DAG | Schedule (UTC) |
+|---|---|---|
+| 1 | `games_recommendation` | :15 |
+| 2 | `gyml_gnn_user_index_update_v2` | :19 |
+| 3 | `games_opensearch` | :50 |
+
+Next is **`games_recommendation`**.
+
+
+Q:
+
+› DAG games_recommendation, deployed version stats:
+'''
+Total Tasks	8
+Total Task Groups	2
+ExternalTaskSensors	2
+S3KeySensors	2
+EmrAddStepsOperators	2
+EmrStepSensors	2
+'''; '''
+Max Run Duration	00:40:23
+Mean Run Duration	00:33:03
+Min Run Duration	00:28:08
+''';
+input waiting finishes not earlier than *:30, sometimes could be *:45
+;
+GAMES_RECS_VARIANTS is missing in airflow vars.
+
+
+A:
+
+• I’ll trace both input waits and Spark steps, verify the single-DAG behavior with `GAMES_RECS_VARIANTS` absent, and apply prep without changing runtime settings.
+
+• ## `games_recommendation` — preliminary review
+
+Confirmed that with `GAMES_RECS_VARIANTS` absent, Airflow creates exactly one DAG with eight tasks.
+
+There is an opportunity to optimize input waiting here, similar to `feed_als_features`.
+
+### 1. Dependencies
+
+| Direction | DAG | Data |
+|---|---|---|
+| Upstream | `game_recommendations_datasets` | Hourly training dataset |
+| Upstream | `postgres_dumps` | `account_games` |
+| Downstream | None in Airflow | — |
+
+The DAG runs two consecutive Spark jobs:
+
+- **`TrainAls`** — trains a collaborative filtering model and saves the model and metrics to S3.
+- **`CollaborativeGamesTop`** — generates personalized recommendations, excludes games already associated with each account, and publishes results to S3 and Redis.
+
+Classification as **Gold** is correct.
+
+### 2. Unnecessary dependency
+
+I verified the actual Spark inputs in [TrainAls.scala](etl/src/main/scala/com/gameram/batch/ml/TrainAls.scala) and [CollaborativeGamesTop.scala](etl/src/main/scala/com/gameram/batch/games/CollaborativeGamesTop.scala).
+
+| Input | TrainAls | CollaborativeGamesTop |
+|---|---|---|
+| Training dataset | ✅ | |
+| Trained model | | ✅ |
+| `account_games` dump | | ✅ |
+
+Currently, model training waits for both upstream datasets.
+
+**Current dependencies:**
+
+```text
+wait_dataset ────────┐
+                     ├──► TrainAls ──► CollaborativeGamesTop
+wait_account_games ──┘
+```
+
+**Proposed dependencies:**
+
+```text
+wait_dataset ────────► TrainAls ──┐
+                                  ├──► CollaborativeGamesTop
+wait_account_games ───────────────┘
+```
+
+This allows model training to begin as soon as its dataset is available.
+
+### 3. Execution time
+
+| Metric | Duration |
+|---|---:|
+| Minimum | 28m 08s |
+| Mean | 33m 03s |
+| Maximum | 40m 23s |
+| Initial waiting | 15–30 min |
+
+The deployed schedule produces an average completion time around **:48**, with the historical maximum around **:55**.
+
+We have relatively little headroom before the hourly deadline.
+
+### 4. Preliminary recommendations
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule UTC | :15 | **:30** |
+| DAG timeout | 90 min | **40 min** |
+| Dataset sensor timeout | 90 min | **20 min** |
+| PostgreSQL sensor timeout | 60 min | **20 min** |
+| S3 marker timeout | 5 min | 5 min |
+| Training EMR sensor timeout | 60 min | **30 min** |
+| Recommendation EMR sensor timeout | 60 min | **30 min** |
+| Max active tasks | Inherited | **2** |
+| Max active runs | 2 | **1** |
+| Catchup | False | False |
+| Total tasks | 8 | 8 |
+
+A `:30` start provides 20 minutes for both upstream DAGs, which currently start at `:10`. It also separates this DAG from `cold_games_recommendation` at `:25`.
+
+The 40-minute timeout allows exceptional runs to extend to `:10` of the following hour. Our normal completion target remains `:00`.
+
+### 5. Potential future optimization
+
+I noticed that [trainAls.yaml](configs/etl/batch/trainAls.yaml) defines a hyperparameter grid:
+
+```yaml
+regParams: [1.0, 5.0, 15.0, 30.0]
+alphas: [15.0, 40.0]
+ranks: [10, 20]
+```
+
+That's **16 parameter combinations evaluated every hour**, followed by fitting the selected model.
+
+It may be worth investigating whether hyperparameter selection could run less frequently while retaining hourly model training. This belongs to our future optimization task.
+
+### 6. Prep completed
+
+- Added the `gold` tag.
+- Added a descriptive docstring, including variant behavior.
+- Preserved existing schedule constants and runtime parameters.
+
+Validation passed — four related tests, DAG serialization, single-DAG generation, partition alignment, Black and compilation.
+
+Only prep changes applied. Ready for your decision.
+
+
+Q:
+
+› Agree on all points, good to go
+
+
+A:
+
+• I’ll apply the agreed schedule, timeouts, and dependency changes, then verify that both Spark jobs use the intended hourly partition. I’ll use the work-notes skill to record the changes and rollout considerations.
+
+• The new graph lets training start as soon as the dataset is ready. Publishing still waits for both training and `account_games`. The first test run exposed an overly broad mock in the new test, so I’ll narrow it and rerun the checks.
+
+• Implemented all agreed changes for `games_recommendation`.
+
+| Parameter | Previous | New |
+|---|---:|---:|
+| Schedule UTC | :15 | :30 |
+| DAG timeout | 90 min | 40 min |
+| Dataset sensor timeout | 90 min | 20 min |
+| PostgreSQL sensor timeout | 60 min | 20 min |
+| S3 marker timeout | 5 min | 5 min |
+| EMR sensor timeout | 60 min | 30 min |
+| Max active runs | 2 | 1 |
+| Max active tasks | Inherited | 2 |
+
+Training can now start while waiting for `account_games`. Recommendation generation still requires both inputs.
+
+**Validation passed** — 21 tests and 16 subtests, DAG discovery, serialization, partition alignment, Black and compilation. Confirmed one eight-task DAG with `GAMES_RECS_VARIANTS` absent.
+
+Recorded rollout considerations and the future ALS hyperparameter tuning optimization. Actual runtime improvements remain to be measured after deployment.
+
+**Ready for review.**
+
+
+Q:
+
+› Great! Lets increase timeouts a bit: dag 60 min, emr sensor 40 min
+
+
+A:
+
+• I’ll raise the DAG timeout to 60 minutes and both EMR sensor timeouts to 40 minutes, then verify the parsed values and update the rollout notes.
+
+• Updated `games_recommendation`:
+
+- DAG timeout — **60 minutes**
+- Both EMR sensor timeouts — **40 minutes**
+
+All other parameters remain unchanged. Validation passed and rollout notes updated.
+
+Ready for review.
+
+
+Q:
+
+› Approved and commited. Lets reconsider dag start time, taking into account that upstream was moved already. Can we start earlier?
+
+
+A:
+
+• I’ll check the committed schedules and both upstream paths, then compare earlier start times against the observed input waits and the hourly deadline.
+
+• Yes, I would reconsider it. **`:25` looks like a good choice**, especially after reorganizing the dependencies.
+
+### Updated upstream situation
+
+| DAG | Deployed start | New start |
+|---|---:|---:|
+| `compactions` | :15 | :01 |
+| `game_recommendations_datasets` | :15 | :10 |
+| `postgres_dumps` | :00 | :10 |
+| `cold_games_recommendation` | :15 | :25 |
+| `games_recommendation` | :15 | :30 |
+
+The important improvement is that model training now depends exclusively on `game_recommendations_datasets`. A late `account_games` dump no longer delays training.
+
+### Candidate start times
+
+| Start | Time for dataset preparation | Time until hour boundary |
+|---|---:|---:|
+| :20 | 10 min | 40 min |
+| **:25** | **15 min** | **35 min** |
+| :30 | 20 min | 30 min |
+
+The deployed dataset DAG has a mean duration of 16:53, including waiting for compactions. With compactions moving 14 minutes earlier, expecting improvements is reasonable, although we have no production measurements yet.
+
+### My recommendation
+
+| Parameter | Current | Proposed |
+|---|---:|---:|
+| Schedule | :30 | **:25** |
+| External sensor timeout | 20 min | **25 min** |
+| Other parameters | | Unchanged |
+
+Increasing the sensor timeout preserves the existing `:50` nominal waiting deadline.
+
+This also aligns both game recommendation DAGs with their shared dataset producer. The trade-off is potentially simultaneous Spark submissions, which we should monitor after rollout.
+
+
+Q:
+
+› Great, lets do this
+
+
+A:
+
+• I’ll move `games_recommendation` to `:25`, extend both external waits to 25 minutes, and verify that the sensors and Spark jobs still target the same hour.
+
+• Updated `games_recommendation`:
+
+- Schedule — **:25 UTC**
+- Both external sensor timeouts — **25 minutes**
+
+All other parameters remain unchanged.
+
+Both tests passed, including upstream partition alignment. Rollout notes updated.
+
+Ready for review.
+
+
+Q:
+
+› Perfect! Approved and commited. Export today’s session, please
+
+
+A:
+
+• I’ll check the latest commit, update the work notes, and use the export-session-dialog skill to export today’s UTC conversation.
